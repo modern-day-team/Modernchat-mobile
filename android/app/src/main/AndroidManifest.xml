@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- release 构建的网络权限：此前仅 debug/profile 声明，release 包将无法发起任何请求 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="modernchat_mobile"
         android:name="${applicationName}"
