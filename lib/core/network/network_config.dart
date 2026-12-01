@@ -8,8 +8,9 @@ import 'package:flutter/foundation.dart';
 const String _host = String.fromEnvironment('MC_API_HOST', defaultValue: 'http://10.0.2.2:8080');
 const String _wsHost = String.fromEnvironment('MC_WS_HOST', defaultValue: 'ws://10.0.2.2:8080');
 
-/// 明文端点兜底告警：默认值是本地模拟器地址，release 打包若漏配 MC_API_HOST/MC_WS_HOST，
-/// 登录口令与 JWT 将走明文通道。仅 release 下提示一次（开发环境明文属预期，不打扰）。
+/// 明文端点兜底：默认值是本地模拟器地址，开发环境明文属预期。
+/// release 包必须使用加密端点（MC_API_HOST=https://… / MC_WS_HOST=wss://…），
+/// 否则登录口令与 JWT 会被同网段嗅探。release 下直接 fail-fast，不允许静默明文。
 bool _insecureWarned = false;
 
 void _warnInsecureDefaults() {
@@ -21,6 +22,18 @@ void _warnInsecureDefaults() {
     debugPrint(
       '⚠ network_config: 正在使用明文端点（$_host）。'
       '生产打包请用 --dart-define=MC_API_HOST=https://… 与 MC_WS_HOST=wss://… 覆盖。',
+    );
+  }
+}
+
+/// release 启动门禁：明文端点直接抛错，阻止带明文凭据的包继续运行。
+/// 仅 debug 允许模拟器默认值（http://10.0.2.2 / ws://10.0.2.2）。
+void ensureSecureEndpoints() {
+  if (kDebugMode) return;
+  if (!_host.startsWith('https://') || !_wsHost.startsWith('wss://')) {
+    throw StateError(
+      'release 包禁止明文端点：MC_API_HOST=$_host / MC_WS_HOST=$_wsHost。'
+      '请用 --dart-define=MC_API_HOST=https://… 与 MC_WS_HOST=wss://… 重新构建。',
     );
   }
 }
