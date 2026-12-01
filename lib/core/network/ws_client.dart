@@ -58,14 +58,18 @@ class WsClient {
     };
     final uri = Uri.parse('$wsBaseUrl?${Uri(queryParameters: query)}');
     try {
-      _channel = WebSocketChannel.connect(uri);
+      final channel = WebSocketChannel.connect(uri);
+      _channel = channel;
       _onConnected?.call();
-      _subscription = _channel!.stream.listen(
+      _subscription = channel.stream.listen(
         (raw) => _handleRaw(raw),
         onError: (error) {
           _onError?.call(error);
         },
-        onDone: disconnect,
+        onDone: () {
+          // 只清理本连接：重连后旧连接的 onDone 不得误断新连接。
+          if (identical(_channel, channel)) disconnect();
+        },
       );
       _heartbeat?.cancel();
       _heartbeat = Timer.periodic(wsHeartbeatInterval, (_) => send({'type': 'ping'}));

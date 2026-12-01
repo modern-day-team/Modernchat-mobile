@@ -36,10 +36,18 @@ class MessageTimeFormatter {
   }
 
   static String date(String value) {
+    final now = DateTime.now();
+    // 用当天日期做缓存键：今天/昨天不缓存，绝对日期在当天内可复用，
+    // 同时避免把每秒变化的时间戳塞进 dayKey 缓存。
+    final todayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final cacheKey = '$todayKey:$value';
+    final cached = _dateCache[cacheKey];
+    if (cached != null) return cached;
+
     final date = DateTime.tryParse(value)?.toLocal();
     if (date == null) return '';
 
-    final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final target = DateTime(date.year, date.month, date.day);
     final days = today.difference(target).inDays;
@@ -50,7 +58,6 @@ class MessageTimeFormatter {
     final absolute = date.year == now.year
         ? '${date.month}月${date.day}日'
         : '${date.year}年${date.month}月${date.day}日';
-    final cacheKey = '${dayKey(now.toIso8601String())}:$value';
     _cache(_dateCache, cacheKey, absolute);
     return absolute;
   }

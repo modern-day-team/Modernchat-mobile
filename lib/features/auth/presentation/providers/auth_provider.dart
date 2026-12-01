@@ -29,6 +29,8 @@ class AuthController extends AsyncNotifier<AuthState> {
     final repository = await ref.watch(authRepositoryProvider.future);
     try {
       final user = await repository.restoreSession(token);
+      // 冷启动恢复登录态时也要建 WS 连接，否则实时消息 / 未读推送整段失效。
+      _connectWs(token);
       return AuthState.authenticated(user, token);
     } catch (_) {
       return AuthState.guest;
@@ -76,10 +78,16 @@ class AuthController extends AsyncNotifier<AuthState> {
   }
 
   Future<void> logout() async {
-    final repository = await ref.read(authRepositoryProvider.future);
-    await repository.logout();
-    ref.read(wsClientProvider).disconnect();
-    state = const AsyncData(AuthState.guest);
+    try {
+      final repository = await ref.read(authRepositoryProvider.future);
+      await repository.logout();
+    } catch (_) {
+      // 网络不可用时服务端登出会失败；本地令牌已在仓储的 finally 中清理，
+      // 这里仍需切回游客态，避免 UI 停留在已登录界面。
+    } finally {
+      ref.read(wsClientProvider).disconnect();
+      state = const AsyncData(AuthState.guest);
+    }
   }
 
   /// 确认桌面扫码登录（不改变当前设备登录态）。

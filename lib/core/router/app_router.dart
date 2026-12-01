@@ -7,10 +7,14 @@ import '../../features/auth/presentation/providers/auth_provider.dart';
 import 'app_shell.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final auth = ref.watch(authControllerProvider);
-  final isAuthenticated = auth.value?.isAuthenticated ?? false;
+  // 只关心登录态布尔值：加载态 / 用户资料变化不应重建 GoRouter 并重置导航栈。
+  final isAuthenticated = ref.watch(
+    authControllerProvider.select(
+      (auth) => auth.value?.isAuthenticated ?? false,
+    ),
+  );
 
-  return GoRouter(
+  final router = GoRouter(
     initialLocation: '/',
     routes: [
       GoRoute(
@@ -37,4 +41,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       return null;
     },
   );
+  // 登录态变化会重建本 Provider；释放旧 GoRouter，避免路由监听器持续累积。
+  ref.onDispose(router.dispose);
+  return router;
 });

@@ -278,52 +278,17 @@ class _ContactsPageState extends ConsumerState<ContactsPage>
   }
 
   Future<void> _showAddFriend() async {
-    final username = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) {
-        final controller = TextEditingController();
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(AppTokens.spaceLg),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '添加好友',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: AppTokens.spaceLg),
-                  TextField(
-                    controller: controller,
-                    autofocus: true,
-                    textCapitalization: TextCapitalization.none,
-                    decoration: const InputDecoration(
-                      labelText: '好友 ID 或用户名',
-                      hintText: '通过 ID 搜索并发送好友申请',
-                    ),
-                  ),
-                  const SizedBox(height: AppTokens.spaceLg),
-                  FilledButton(
-                    onPressed: () =>
-                        Navigator.pop(context, controller.text.trim()),
-                    child: const Text('发送申请'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+    final username = await showAppTextPrompt(
+      context,
+      title: '添加好友',
+      label: '好友 ID 或用户名',
+      hint: '通过 ID 搜索并发送好友申请',
+      confirmLabel: '发送申请',
     );
-    if (username == null || username.isEmpty || !mounted) return;
+    final name = username?.trim() ?? '';
+    if (name.isEmpty || !mounted) return;
     try {
-      await ref.read(contactsRepositoryProvider).applyFriend(username);
+      await ref.read(contactsRepositoryProvider).applyFriend(name);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('申请已发送')),

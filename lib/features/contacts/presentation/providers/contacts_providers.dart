@@ -5,7 +5,7 @@ import '../../../../di/repository_providers.dart' show contactsRepositoryProvide
 export '../../../../di/repository_providers.dart' show contactsRepositoryProvider;
 
 final friendListProvider =
-    AsyncNotifierProvider<FriendListController, List<FriendItem>>(
+    AsyncNotifierProvider.autoDispose<FriendListController, List<FriendItem>>(
   FriendListController.new,
 );
 
@@ -14,16 +14,23 @@ class FriendListController extends AsyncNotifier<List<FriendItem>> {
   Future<List<FriendItem>> build() =>
       ref.read(contactsRepositoryProvider).listFriends();
 
+  /// 刷新保留旧数据，避免下拉刷新时整页闪回 Loading（见 docs/性能优化.md §2）。
   Future<void> refresh() async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(
+    final previous = state.value;
+    final result = await AsyncValue.guard(
       () => ref.read(contactsRepositoryProvider).listFriends(),
     );
+    final next = result.value;
+    if (next != null) {
+      state = AsyncData(next);
+    } else if (previous == null) {
+      state = result;
+    }
   }
 }
 
 final friendRequestProvider =
-    AsyncNotifierProvider<FriendRequestController, List<FriendRequestItem>>(
+    AsyncNotifierProvider.autoDispose<FriendRequestController, List<FriendRequestItem>>(
   FriendRequestController.new,
 );
 
@@ -33,10 +40,16 @@ class FriendRequestController extends AsyncNotifier<List<FriendRequestItem>> {
       ref.read(contactsRepositoryProvider).listRequests();
 
   Future<void> refresh() async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(
+    final previous = state.value;
+    final result = await AsyncValue.guard(
       () => ref.read(contactsRepositoryProvider).listRequests(),
     );
+    final next = result.value;
+    if (next != null) {
+      state = AsyncData(next);
+    } else if (previous == null) {
+      state = result;
+    }
   }
 
   Future<void> handle(int requestId, bool accept) async {

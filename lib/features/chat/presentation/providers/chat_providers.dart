@@ -23,7 +23,7 @@ class ClientMessage {
 }
 
 final conversationListProvider =
-    AsyncNotifierProvider<ConversationListController, List<Conversation>>(
+    AsyncNotifierProvider.autoDispose<ConversationListController, List<Conversation>>(
   ConversationListController.new,
 );
 
@@ -122,7 +122,7 @@ class ConversationListController extends AsyncNotifier<List<Conversation>> {
   }
 }
 
-final messageListProvider = AsyncNotifierProvider.family<
+final messageListProvider = AsyncNotifierProvider.autoDispose.family<
     MessageListController, List<Message>, int>(MessageListController.new);
 
 class MessageListController extends AsyncNotifier<List<Message>> {
@@ -188,7 +188,9 @@ class MessageListController extends AsyncNotifier<List<Message>> {
   }
 
   void _onWsEvent(WsEvent event) {
-    if (event.convId != _conversationId) return;
+    // error 帧按契约不带 convId（只有 clientMsgId），不能按会话过滤，
+    // 否则发送失败的乐观消息永远不会被清理。它只会匹配本会话的本地 pending。
+    if (event.type != 'error' && event.convId != _conversationId) return;
     if (state.value == null) return;
     _eventQueue.add(event);
     _eventFlushTimer ??= Timer(const Duration(milliseconds: 80), _flushEvents);
@@ -230,7 +232,18 @@ class MessageListController extends AsyncNotifier<List<Message>> {
           }
         case 'error':
           final clientMsgId = event.payload['clientMsgId'] as String?;
-          if (clientMsgId != null) _pending.remove(clientMsgId);
+          if (clientMsgId == null) break;
+          _pending.remove(clientMsgId);
+          // 服务端拒绝该消息：移除对应的乐观条目，避免永久停留在「已发送」。
+          for (var i = 0; i < working.length; i++) {
+            final m = working[i];
+            if (m.id < 0 && m.clientMsgId == clientMsgId) {
+              _messageIds.remove(m.id);
+              working.removeAt(i);
+              changed = true;
+              break;
+            }
+          }
         default:
           break;
       }

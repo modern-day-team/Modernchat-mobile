@@ -77,11 +77,7 @@ class ConversationTile extends StatelessWidget {
                           ),
                         Expanded(
                           child: Text(
-                            conversation.isGroup &&
-                                    preview.isNotEmpty &&
-                                    !preview.startsWith('@')
-                                ? preview
-                                : preview,
+                            preview,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall,

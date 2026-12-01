@@ -229,86 +229,24 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
     }
   }
 
-  Future<String?> _promptGroupName(String current) async {
-    final controller = TextEditingController(text: current);
-    return showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(AppTokens.spaceLg),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: '群名称'),
-                ),
-                const SizedBox(height: AppTokens.spaceLg),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, controller.text),
-                  child: const Text('保存'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+  Future<String?> _promptGroupName(String current) {
+    return showAppTextPrompt(
+      context,
+      label: '群名称',
+      initialValue: current,
+      confirmLabel: '保存',
+      stretch: false,
     );
   }
 
   Future<void> _showNewConversationSheet() async {
-    final name = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) {
-        final controller = TextEditingController();
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(AppTokens.spaceLg),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('创建群聊', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: AppTokens.spaceLg),
-                  TextField(
-                    controller: controller,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: '群名称',
-                      hintText: '例如：项目组',
-                    ),
-                  ),
-                  const SizedBox(height: AppTokens.spaceLg),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, controller.text),
-                    child: const Text('创建并进入'),
-                  ),
-                  const SizedBox(height: AppTokens.spaceSm),
-                  const Text(
-                    '添加好友请到「联系人」页，点击右下角 +',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: AppTokens.sm,
-                      color: AppTokens.inkFaint,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+    final name = await showAppTextPrompt(
+      context,
+      title: '创建群聊',
+      label: '群名称',
+      hint: '例如：项目组',
+      confirmLabel: '创建并进入',
+      footer: '添加好友请到「联系人」页，点击右下角 +',
     );
     if (name == null || name.trim().isEmpty || !mounted) return;
     try {

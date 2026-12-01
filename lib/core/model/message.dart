@@ -78,10 +78,15 @@ class Message {
 
   factory Message.fromJson(Map<String, dynamic> json) {
     final reply = json['replyTo'];
+    final from = json['from'];
     return Message(
       id: asInt(json['id']),
-      conversationId: asInt(json['conversationId']),
-      senderId: asInt(json['senderId']),
+      // REST 消息用 conversationId/senderId；WS message 帧用 convId/from.id（见
+      // contracts/ws-frames.json），这里两种口径都接受。
+      conversationId: asInt(json['conversationId'] ?? json['convId']),
+      senderId: asInt(
+        json['senderId'] ?? (from is Map ? from['id'] : null),
+      ),
       clientMsgId: asString(json['clientMsgId']),
       msgType: asString(json['msgType'], 'text'),
       content: asString(json['content']),

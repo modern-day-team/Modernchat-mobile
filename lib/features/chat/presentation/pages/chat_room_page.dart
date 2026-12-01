@@ -293,36 +293,13 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     }
   }
 
-  Future<String?> _promptGroupName(String current) async {
-    final controller = TextEditingController(text: current);
-    return showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(AppTokens.spaceLg),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: '群名称'),
-                ),
-                const SizedBox(height: AppTokens.spaceLg),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, controller.text),
-                  child: const Text('保存'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+  Future<String?> _promptGroupName(String current) {
+    return showAppTextPrompt(
+      context,
+      label: '群名称',
+      initialValue: current,
+      confirmLabel: '保存',
+      stretch: false,
     );
   }
 }
