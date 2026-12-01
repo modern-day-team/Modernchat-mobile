@@ -78,20 +78,20 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: 校验加密端点（release 禁止明文）
+      - name: 校验加密端点（已配置必须 https/wss；未配置仅告警，正式发布由 release 工作流强制）
         env:
           MC_API_HOST: ${{ vars.MC_API_HOST }}
           MC_WS_HOST: ${{ vars.MC_WS_HOST }}
         run: |
-          if [ -z "$MC_API_HOST" ] || [ -z "$MC_WS_HOST" ]; then
-            echo "::error::release 构建必须配置仓库变量 MC_API_HOST(https://) 与 MC_WS_HOST(wss://)，拒绝明文打包"
-            exit 1
-          fi
-          case "$MC_API_HOST" in https://*) ;; *) echo "::error::MC_API_HOST 必须以 https:// 开头"; exit 1;; esac
-          case "$MC_WS_HOST" in wss://*) ;; *) echo "::error::MC_WS_HOST 必须以 wss:// 开头"; exit 1;; esac
+          if [ -n "$MC_API_HOST" ]; then
+            case "$MC_API_HOST" in https://*) ;; *) echo "::error::MC_API_HOST 必须以 https:// 开头"; exit 1;; esac
+          else echo "::warning::CI 未配置 MC_API_HOST，使用默认明文端点（仅联调；正式发布必须配置）"; fi
+          if [ -n "$MC_WS_HOST" ]; then
+            case "$MC_WS_HOST" in wss://*) ;; *) echo "::error::MC_WS_HOST 必须以 wss:// 开头"; exit 1;; esac
+          else echo "::warning::CI 未配置 MC_WS_HOST，使用默认明文端点（仅联调；正式发布必须配置）"; fi
 
       - name: Build split APKs
-        run: flutter build apk --release --split-per-abi --dart-define=MC_API_HOST=${{ vars.MC_API_HOST }} --dart-define=MC_WS_HOST=${{ vars.MC_WS_HOST }}
+        run: flutter build apk --release --split-per-abi --dart-define=MC_API_HOST=${{ vars.MC_API_HOST || 'http://10.0.2.2:8080' }} --dart-define=MC_WS_HOST=${{ vars.MC_WS_HOST || 'ws://10.0.2.2:8080' }}
 
       - name: Upload split APKs
         uses: actions/upload-artifact@v4
@@ -118,20 +118,20 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: 校验加密端点（release 禁止明文）
+      - name: 校验加密端点（已配置必须 https/wss；未配置仅告警，正式发布由 release 工作流强制）
         env:
           MC_API_HOST: ${{ vars.MC_API_HOST }}
           MC_WS_HOST: ${{ vars.MC_WS_HOST }}
         run: |
-          if [ -z "$MC_API_HOST" ] || [ -z "$MC_WS_HOST" ]; then
-            echo "::error::release 构建必须配置仓库变量 MC_API_HOST(https://) 与 MC_WS_HOST(wss://)，拒绝明文打包"
-            exit 1
-          fi
-          case "$MC_API_HOST" in https://*) ;; *) echo "::error::MC_API_HOST 必须以 https:// 开头"; exit 1;; esac
-          case "$MC_WS_HOST" in wss://*) ;; *) echo "::error::MC_WS_HOST 必须以 wss:// 开头"; exit 1;; esac
+          if [ -n "$MC_API_HOST" ]; then
+            case "$MC_API_HOST" in https://*) ;; *) echo "::error::MC_API_HOST 必须以 https:// 开头"; exit 1;; esac
+          else echo "::warning::CI 未配置 MC_API_HOST，使用默认明文端点（仅联调；正式发布必须配置）"; fi
+          if [ -n "$MC_WS_HOST" ]; then
+            case "$MC_WS_HOST" in wss://*) ;; *) echo "::error::MC_WS_HOST 必须以 wss:// 开头"; exit 1;; esac
+          else echo "::warning::CI 未配置 MC_WS_HOST，使用默认明文端点（仅联调；正式发布必须配置）"; fi
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign --dart-define=MC_API_HOST=${{ vars.MC_API_HOST }} --dart-define=MC_WS_HOST=${{ vars.MC_WS_HOST }}
+        run: flutter build ios --release --no-codesign --dart-define=MC_API_HOST=${{ vars.MC_API_HOST || 'http://10.0.2.2:8080' }} --dart-define=MC_WS_HOST=${{ vars.MC_WS_HOST || 'ws://10.0.2.2:8080' }}
 
       - name: Upload Runner.app
         uses: actions/upload-artifact@v4

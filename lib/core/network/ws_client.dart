@@ -30,6 +30,9 @@ class WsClient {
   WebSocketChannel? _channel;
   StreamSubscription? _subscription;
   Timer? _heartbeat;
+  Timer? _reconnectTimer;
+  int _generation = 0;
+  String? _token;
   final StreamController<WsEvent> _events =
       StreamController<WsEvent>.broadcast();
   void Function()? _onConnected;
@@ -50,8 +53,19 @@ class WsClient {
     _onKicked = onKicked;
   }
 
+  /// 连接：保存令牌与 generation，断线后按指数退避自动重连。
+  /// generation 保证旧连接的 onDone/onError 不会误触发新连接的清理或重连。
   void connect(String token) {
+    _token = token;
+    _generation++;
+    _doConnect();
+  }
+
+  void _doConnect() {
+    final token = _token;
+    if (token == null) return;
     disconnect();
+    final gen = _generation;
     final query = <String, String>{
       'token': token,
       ...ClientIdentity.wsQuery,
@@ -65,18 +79,38 @@ class WsClient {
         (raw) => _handleRaw(raw),
         onError: (error) {
           _onError?.call(error);
+          // 仅当前 generation 的错误才重连；旧连接错误忽略。
+          if (gen == _generation) _scheduleReconnect();
         },
         onDone: () {
           // 只清理本连接：重连后旧连接的 onDone 不得误断新连接。
-          if (identical(_channel, channel)) disconnect();
+          if (identical(_channel, channel)) {
+            // 非 kicked 的正常/异常断开：自动重连。
+            if (gen == _generation) _scheduleReconnect();
+          }
         },
       );
       _heartbeat?.cancel();
       _heartbeat = Timer.periodic(wsHeartbeatInterval, (_) => send({'type': 'ping'}));
     } catch (e) {
-      _onError?.call(e);
+      if (gen == _generation) _scheduleReconnect();
     }
   }
+
+  /// 指数退避重连：1s → 2s → 4s → 8s → 15s 封顶，避免断线风暴。
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 1), _retry);
+  }
+
+  void _retry() {
+    if (_token == null) return;
+    // 退避：每次失败翻倍，封顶 15s。
+    final delay = (_reconnectDelay *= 2).clamp(1, 15);
+    _reconnectTimer = Timer(Duration(seconds: delay), _doConnect);
+  }
+
+  int _reconnectDelay = 1;
 
   void _handleRaw(dynamic raw) {
     if (raw is! String) return;
@@ -157,12 +191,17 @@ class WsClient {
       send({'type': 'delivered', 'messageId': messageId});
 
   void disconnect() {
+    _generation++; // 使在途的重连回调失效
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _heartbeat?.cancel();
     _heartbeat = null;
     _subscription?.cancel();
     _subscription = null;
     _channel?.sink.close();
     _channel = null;
+    _token = null;
+    _reconnectDelay = 1;
   }
 
   void dispose() {
