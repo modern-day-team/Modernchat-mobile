@@ -2,6 +2,13 @@
 
 ## [未发布]
 
+- feat(media)：补齐图片 / 语音 / 视频消息全链路——`image_picker` 选图选视频、`record` 语音录制（m4a/AAC，服务端 audio kind 按 ftyp 容器接受）、`audioplayers` 语音播放（进度条）、`video_player` 视频内联播放；上传走 `POST /upload?kind=`（`ApiClient.upload` multipart 首次启用），消息正文只存站内 URL；气泡按 msgType 分支渲染，图片/表情/视频/语音各有专属视图
+- feat(chat)：消息操作菜单补齐——长按气泡弹出引用回复 / 转发 / 收藏 / 表情回应（快捷表情行）/ 复制 / 编辑 / 撤回 / 仅自己删除；失败消息保留气泡标记可点击重发（与主仓库/桌面端口径一致，不再静默移除）；发送带 `replyToId`；WS 消费 `reaction`（聚合计数增量维护）/ `message_admin_deleted` / `typing`（头部「正在输入…」）帧；收到消息自动上送 `delivered` + 已读（300ms 去抖，WS read 帧 + REST 兜底）；进入房间即标记已读
+- feat(group)：新增群管理页（群聊头部进入）——成员列表（owner→admin→member 排序、禁言态）、设/撤管理员、禁言 10 分钟/解除、移出群聊、转让群主、邀请好友入群（多选面板）、群公告发布/撤销、全员禁言开关、退群（群主提示先转让）；新增群文件页——列表 / 上传（≤20MB，upload kind=file + 记账）/ 删除（上传者或群主）
+- feat(search)：新增全局消息搜索页（会话列表顶部入口）——FULLTEXT 关键词搜索本人已加入会话，结果点击跳转对应会话
+- fix(conv)：会话列表最后一条消息按 lastMessageType 显示占位（[图片]/[语音]/撤回等），不再露出媒体 URL；被 @ 的消息列表 `mentionUnread` 置位
+- deps：新增 image_picker / record / audioplayers / video_player / file_picker(13.x，FilePicker.pickFile 新 API) / path_provider；Android 补 RECORD_AUDIO 与 READ_MEDIA_* 权限，iOS Info.plist 补麦克风/相册/相机用途声明
+- test：错误帧用例改为「标记失败可重发」新契约，并补重发幂等断言（11/11 绿）；`_FakeChatRepository` 补齐新增仓储方法
 - feat(契约)：接入主仓库跨端契约金样本——`test/fixtures/contracts/ws_frames.json` 为 Modernchat-new `contracts/` 的同步副本，新增 `test/contract_frames_test.dart` 金样本驱动回归测试（服务端全帧解析为 `WsEvent` 且类型保持、message/reaction/error/kicked 字段逐一核对、上行帧契约键齐全）；CI verify 任务新增指纹校验（LF 归一化 SHA-256），副本被手改而指纹未更新会挂 CI。同步流程见 `test/fixtures/contracts/README.md`，契约总览见主仓库 `docs/项目组架构与集成.md`
 - fix(android)：移除 Flutter 脚手架 TODO 与 debug key 签名兜底；release 默认未签名，提供本地 `android/key.properties` 时才使用正式签名，避免 release 包携带 debug 签名
 - docs(审计整改)：补 `.gitattributes`（仓库强制 LF，与项目组其余仓库一致）；新增本 CHANGELOG，补齐版本变更记录

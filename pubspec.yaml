@@ -42,6 +42,13 @@ dependencies:
   web_socket_channel: ^3.0.3
   mobile_scanner: ^7.5.0
   flutter_secure_storage: ^11.2.0
+  # 媒体消息：选图/拍视频、语音录制、音频/视频播放、群文件选择、临时目录
+  image_picker: ^1.2.0
+  record: ^5.2.0
+  audioplayers: ^6.1.0
+  video_player: ^2.9.2
+  file_picker: ^13.4.1
+  path_provider: ^2.1.4
 
 dev_dependencies:
   flutter_test:

@@ -7,6 +7,7 @@ import '../../../../core/ui/ui.dart';
 import '../providers/chat_providers.dart';
 import 'chat_room_page.dart';
 import '../widgets/conversation_actions_sheet.dart';
+import 'message_search_page.dart';
 import '../widgets/conversation_tile.dart';
 
 class ChatListPage extends ConsumerStatefulWidget {
@@ -50,6 +51,15 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
           AppLargeHeader(
             title: '消息',
             actions: [
+              IconButton(
+                tooltip: '搜索消息',
+                icon: const Icon(Icons.search),
+                onPressed: () {
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const MessageSearchPage(),
+                  ));
+                },
+              ),
               IconButton(
                 tooltip: '新建会话',
                 icon: const Icon(Icons.add_comment_outlined),

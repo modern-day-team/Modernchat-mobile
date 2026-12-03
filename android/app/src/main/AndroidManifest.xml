@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- release 构建的网络权限：此前仅 debug/profile 声明，release 包将无法发起任何请求 -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 语音消息录制（record 插件运行时申请 RECORD_AUDIO） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- 图片/视频消息（image_picker 走系统相册选择器，13+ 无需存储权限） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
     <application
         android:label="modernchat_mobile"
         android:name="${applicationName}"

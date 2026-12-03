@@ -20,7 +20,12 @@ class ConversationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final preview = conversation.lastMessagePreview ?? '暂无消息';
+    // 媒体消息显示占位（[图片] 等），撤回显示「消息已撤回」，其余显示文本预览
+    final preview = conversation.lastMessageType == null ||
+            conversation.lastMessageType == 'text' ||
+            conversation.lastMessageType!.isEmpty
+        ? (conversation.lastMessagePreview ?? '暂无消息')
+        : _mediaPlaceholder(conversation.lastMessageType!);
     final time = _timeLabel(conversation.lastMessageAt);
 
     return RepaintBoundary(
@@ -142,5 +147,19 @@ class ConversationTile extends StatelessWidget {
     if (date == '今天') return MessageTimeFormatter.time(iso);
     if (date.isEmpty) return '';
     return date.replaceFirst('月', '/').replaceFirst('日', '');
+  }
+
+  /// 会话列表最后一条消息的媒体占位文案。
+  String _mediaPlaceholder(String msgType) {
+    if (msgType == 'recalled') return '消息已撤回';
+    return switch (msgType) {
+      'image' => '[图片]',
+      'audio' => '[语音]',
+      'video' => '[视频]',
+      'sticker' => '[表情]',
+      'file' => '[文件]',
+      'chatcard' => '[聊天记录]',
+      _ => conversation.lastMessagePreview ?? '暂无消息',
+    };
   }
 }

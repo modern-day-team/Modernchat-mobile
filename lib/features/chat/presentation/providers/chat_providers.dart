@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,12 +15,18 @@ class ClientMessage {
     required this.content,
     required this.senderId,
     required this.createdAt,
+    this.msgType = 'text',
+    this.replyToId,
+    this.mentions = const [],
   });
 
   final String clientMsgId;
   final String content;
   final int senderId;
   final String createdAt;
+  final String msgType;
+  final int? replyToId;
+  final List<int> mentions;
 }
 
 final conversationListProvider =
@@ -101,14 +108,18 @@ class ConversationListController extends AsyncNotifier<List<Conversation>> {
       if (index == null) continue;
       final conversation = current[index];
       final message = entry.value;
+      final isMine = message.senderId == myId;
+      // 被 @ 的消息免打扰下也要提示：mentionUnread 置位
+      final mentionedMe = !isMine && message.mentions.contains(myId);
       updated[index] = conversation.copyWith(
         lastMessageId: message.id,
         lastMessageAt: message.createdAt,
-        lastMessagePreview: message.content,
+        lastMessagePreview: message.previewText,
         lastMessageType: message.msgType,
-        unreadCount: message.senderId == myId
+        unreadCount: isMine
             ? conversation.unreadCount
             : conversation.unreadCount + 1,
+        mentionUnread: mentionedMe ? 1 : conversation.mentionUnread,
       );
     }
     state = AsyncData(updated);
@@ -138,6 +149,10 @@ class MessageListController extends AsyncNotifier<List<Message>> {
   final List<WsEvent> _eventQueue = <WsEvent>[];
   Timer? _eventFlushTimer;
 
+  /// 已读回执去抖：进入房间/新消息到达时合并成一次 read 上报。
+  Timer? _readDebounce;
+  int? _readUpTo;
+
   bool get hasMore => _hasMore;
 
   @override
@@ -146,8 +161,12 @@ class MessageListController extends AsyncNotifier<List<Message>> {
     ref.onDispose(() {
       subscription.cancel();
       _eventFlushTimer?.cancel();
+      _readDebounce?.cancel();
     });
-    return _load();
+    final messages = await _load();
+    // 进入房间即把最新一条标记已读（REST 兜底 + WS read 帧）
+    if (messages.isNotEmpty) _scheduleRead(messages.last.id);
+    return messages;
   }
 
   Future<List<Message>> _load() async {
@@ -230,16 +249,42 @@ class MessageListController extends AsyncNotifier<List<Message>> {
               changed = true;
             }
           }
+        case 'reaction':
+          final messageId = (event.payload['messageId'] as num?)?.toInt() ?? 0;
+          final emoji = asString(event.payload['emoji']);
+          final action = asString(event.payload['action'], 'set');
+          final userId = (event.payload['userId'] as num?)?.toInt() ?? 0;
+          final before = event.payload['before'] as String?;
+          if (emoji.isEmpty) break;
+          for (var i = 0; i < working.length; i++) {
+            if (working[i].id == messageId) {
+              working[i] = _withReaction(
+                working[i],
+                emoji: emoji,
+                action: action,
+                userId: userId,
+                before: (before?.isEmpty ?? true) ? null : before,
+              );
+              changed = true;
+            }
+          }
+        case 'message_admin_deleted':
+          final id = (event.payload['messageId'] as num?)?.toInt() ?? 0;
+          final removed = working.where((m) => m.id != id).toList();
+          if (removed.length != working.length) {
+            _messageIds.remove(id);
+            working = removed;
+            changed = true;
+          }
         case 'error':
           final clientMsgId = event.payload['clientMsgId'] as String?;
           if (clientMsgId == null) break;
           _pending.remove(clientMsgId);
-          // 服务端拒绝该消息：移除对应的乐观条目，避免永久停留在「已发送」。
+          // 服务端拒绝该消息：标记失败（保留气泡与原因，可点击重发）
           for (var i = 0; i < working.length; i++) {
             final m = working[i];
             if (m.id < 0 && m.clientMsgId == clientMsgId) {
-              _messageIds.remove(m.id);
-              working.removeAt(i);
+              working[i] = m.copyWith(pending: false, failed: true);
               changed = true;
               break;
             }
@@ -272,46 +317,89 @@ class MessageListController extends AsyncNotifier<List<Message>> {
     if (_messageIds.contains(message.id)) return false;
     _messageIds.add(message.id);
     working.add(message);
+    // 收到别人的消息：上报送达 + 标已读
+    if (message.senderId != (ref.read(authUserIdProvider) ?? 0)) {
+      ref.read(wsClientProvider).sendDelivered(message.id);
+      _scheduleRead(message.id);
+    }
     return true;
   }
 
-  Message _withRecalled(Message m) => Message(
-        id: m.id,
-        conversationId: m.conversationId,
-        senderId: m.senderId,
-        clientMsgId: m.clientMsgId,
-        msgType: m.msgType,
-        content: m.content,
-        createdAt: m.createdAt,
+  /// 已读上报 300ms 去抖：WS read 帧实时通道 + REST 兜底。
+  void _scheduleRead(int upToId) {
+    _readUpTo = upToId;
+    _readDebounce?.cancel();
+    _readDebounce = Timer(const Duration(milliseconds: 300), () {
+      final upTo = _readUpTo;
+      if (upTo == null) return;
+      _readUpTo = null;
+      ref.read(wsClientProvider).sendRead(_conversationId, upTo);
+      ref
+          .read(chatRepositoryProvider)
+          .markRead(_conversationId, upTo)
+          .catchError((_) {});
+    });
+  }
+
+  Message _withRecalled(Message m) => m.copyWith(
         isRecalled: true,
         recalledAt: DateTime.now().toUtc().toIso8601String(),
-        editedAt: m.editedAt,
-        replyToId: m.replyToId,
-        replyTo: m.replyTo,
-        mentions: m.mentions,
-        reactions: m.reactions,
-        adminDeletedAt: m.adminDeletedAt,
       );
 
-  Message _withEdited(Message m, String content) => Message(
-        id: m.id,
-        conversationId: m.conversationId,
-        senderId: m.senderId,
-        clientMsgId: m.clientMsgId,
-        msgType: m.msgType,
+  Message _withEdited(Message m, String content) => m.copyWith(
         content: content,
-        createdAt: m.createdAt,
-        isRecalled: m.isRecalled,
-        recalledAt: m.recalledAt,
         editedAt: DateTime.now().toUtc().toIso8601String(),
-        replyToId: m.replyToId,
-        replyTo: m.replyTo,
-        mentions: m.mentions,
-        reactions: m.reactions,
-        adminDeletedAt: m.adminDeletedAt,
       );
 
-  void sendText(String content) {
+  /// 表情回应增量聚合（与主仓库一致：每人每条消息一个表情）。
+  Message _withReaction(
+    Message m, {
+    required String emoji,
+    required String action,
+    required int userId,
+    String? before,
+  }) {
+    final myId = ref.read(authUserIdProvider) ?? 0;
+    final mine = userId == myId;
+    final list = List<MessageReactionView>.of(m.reactions);
+    void decrement(String target) {
+      final i = list.indexWhere((r) => r.emoji == target);
+      if (i < 0) return;
+      final r = list[i];
+      list[i] = MessageReactionView(
+        emoji: r.emoji,
+        count: r.count - 1,
+        mine: mine ? false : r.mine,
+      );
+    }
+
+    if (before != null) decrement(before);
+    if (action == 'set') {
+      final i = list.indexWhere((r) => r.emoji == emoji);
+      if (i >= 0) {
+        final r = list[i];
+        list[i] = MessageReactionView(
+          emoji: r.emoji,
+          count: r.count + 1,
+          mine: r.mine || mine,
+        );
+      } else {
+        list.add(MessageReactionView(emoji: emoji, count: 1, mine: mine));
+      }
+    }
+    return m.copyWith(
+      reactions: list.where((r) => r.count > 0).toList(),
+    );
+  }
+
+  /// 通用乐观发送：文本与媒体共用（媒体 content 是上传返回的站内 URL）。
+  void send({
+    required String content,
+    String msgType = 'text',
+    int? replyToId,
+    List<int> mentions = const [],
+  }) {
+    if (content.isEmpty) return;
     final clientMsgId = DateTime.now().microsecondsSinceEpoch.toString();
     final current = state.value ?? const <Message>[];
     final myId = ref.read(authUserIdProvider);
@@ -320,9 +408,12 @@ class MessageListController extends AsyncNotifier<List<Message>> {
       conversationId: _conversationId,
       senderId: myId ?? 0,
       clientMsgId: clientMsgId,
-      msgType: 'text',
+      msgType: msgType,
       content: content,
       createdAt: DateTime.now().toUtc().toIso8601String(),
+      replyToId: replyToId,
+      pending: true,
+      mentions: mentions,
     );
     if (_pending.length >= _maxPendingMessages) {
       _pending.remove(_pending.keys.first);
@@ -332,6 +423,9 @@ class MessageListController extends AsyncNotifier<List<Message>> {
       content: content,
       senderId: myId ?? 0,
       createdAt: optimistic.createdAt,
+      msgType: msgType,
+      replyToId: replyToId,
+      mentions: mentions,
     );
     _messageIds.add(optimistic.id);
     state = AsyncData([...current, optimistic]);
@@ -339,7 +433,117 @@ class MessageListController extends AsyncNotifier<List<Message>> {
           convId: _conversationId,
           clientMsgId: clientMsgId,
           content: content,
+          msgType: msgType,
+          replyToId: replyToId,
+          mentions: mentions.isEmpty ? null : mentions,
         );
+  }
+
+  void sendText(String content) => send(content: content);
+
+  /// 媒体消息：文件已上传，content 即站内 URL。
+  void sendMedia({required String msgType, required String url}) {
+    if (url.isEmpty) return;
+    send(content: url, msgType: msgType);
+  }
+
+  /// 重发失败的消息（保留 clientMsgId，服务端幂等）。
+  void resend(Message m) {
+    if (m.clientMsgId.isEmpty || m.id > 0) return;
+    final current = state.value ?? const <Message>[];
+    final idx = current.indexWhere((x) => x.id == m.id);
+    if (idx < 0) return;
+    state = AsyncData([
+      ...current.sublist(0, idx),
+      m.copyWith(pending: true, failed: false),
+      ...current.sublist(idx + 1),
+    ]);
+    _pending[m.clientMsgId] = ClientMessage(
+      clientMsgId: m.clientMsgId,
+      content: m.content,
+      senderId: m.senderId,
+      createdAt: m.createdAt,
+      msgType: m.msgType,
+      replyToId: m.replyToId,
+      mentions: m.mentions,
+    );
+    ref.read(wsClientProvider).sendChat(
+          convId: _conversationId,
+          clientMsgId: m.clientMsgId,
+          content: m.content,
+          msgType: m.msgType,
+          replyToId: m.replyToId,
+          mentions: m.mentions.isEmpty ? null : m.mentions,
+        );
+  }
+
+  void recall(int messageId) =>
+      ref.read(wsClientProvider).sendRecall(messageId);
+
+  void edit(int messageId, String content) {
+    final text = content.trim();
+    if (text.isNotEmpty) {
+      ref.read(wsClientProvider).sendEdit(messageId, text);
+    }
+  }
+
+  void toggleReaction(int messageId, String emoji) {
+    final current = state.value ?? const <Message>[];
+    final m = current.where((x) => x.id == messageId).firstOrNull;
+    final mine = m?.reactions.any((r) => r.mine && r.emoji == emoji) ?? false;
+    ref.read(wsClientProvider).sendReaction(messageId, emoji, !mine);
+  }
+
+  /// 转发到目标会话：照搬 content+msgType 打 forwarded 标记。
+  /// 返回 false 表示原消息不可转发（空内容/已撤回/同会话）。
+  Future<bool> forwardTo(int targetConvId, Message m) async {
+    if (m.content.isEmpty || m.isRecalled || targetConvId == _conversationId) {
+      return false;
+    }
+    ref.read(wsClientProvider).sendChat(
+          convId: targetConvId,
+          clientMsgId: DateTime.now().microsecondsSinceEpoch.toString(),
+          content: m.content,
+          msgType: m.msgType,
+          forwarded: true,
+        );
+    return true;
+  }
+
+  // ---- 收藏 ----
+
+  Future<void> toggleFavorite(Message m) async {
+    if (m.id <= 0) return;
+    final repository = ref.read(chatRepositoryProvider);
+    final favorites = await repository.listFavorites();
+    final favorited = favorites.any((f) => f.messageId == m.id);
+    if (favorited) {
+      await repository.removeFavorite(m.id);
+    } else {
+      await repository.addFavorite(m.id);
+    }
+  }
+
+  // ---- 文件上传 + 发送 ----
+
+  /// 上传文件并按类型发消息。返回 null 表示成功；否则返回失败原因。
+  Future<String?> uploadAndSend({
+    required File file,
+    required String kind,
+    String? filename,
+  }) async {
+    try {
+      final result = await ref.read(chatRepositoryProvider).uploadMedia(
+            kind: kind,
+            file: file,
+          );
+      sendMedia(msgType: kind, url: result.url);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    } catch (_) {
+      return '上传失败，请检查网络后重试';
+    }
   }
 }
 

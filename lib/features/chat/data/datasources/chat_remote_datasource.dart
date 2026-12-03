@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../../../../core/model/models.dart';
 import '../../../../core/network/api_client.dart';
 
@@ -82,6 +84,141 @@ class ChatRemoteDataSource {
 
   Future<List<ConversationMember>> listMembers(int conversationId) async {
     final body = await _apiClient.get('/conversations/$conversationId/members');
+    return _members(body);
+  }
+
+  // ---- 群管理 ----
+
+  Future<void> inviteMembers(int conversationId, List<int> userIds) =>
+      _apiClient.post(
+        '/conversations/$conversationId/invite',
+        data: {'userIds': userIds},
+      );
+
+  Future<void> kickMember(int conversationId, int userId) => _apiClient.post(
+        '/conversations/$conversationId/kick',
+        data: {'userId': userId},
+      );
+
+  Future<void> setAdmin(int conversationId, int userId, bool admin) =>
+      _apiClient.post(
+        '/conversations/$conversationId/admin',
+        data: {'userId': userId, 'admin': admin},
+      );
+
+  /// minutes=0 解除禁言。
+  Future<void> muteMember(int conversationId, int userId, int minutes) =>
+      _apiClient.post(
+        '/conversations/$conversationId/mute',
+        data: {'userId': userId, 'minutes': minutes},
+      );
+
+  Future<void> setMuteAll(int conversationId, bool muted) => _apiClient.post(
+        '/conversations/$conversationId/mute-all',
+        data: {'muted': muted},
+      );
+
+  Future<void> transferOwner(int conversationId, int userId) =>
+      _apiClient.post(
+        '/conversations/$conversationId/transfer',
+        data: {'userId': userId},
+      );
+
+  /// content 空串撤销公告。
+  Future<void> setAnnouncement(int conversationId, String content) =>
+      _apiClient.put(
+        '/conversations/$conversationId/announcement',
+        data: {'content': content},
+      );
+
+  Future<void> leaveGroup(int conversationId) =>
+      _apiClient.post('/conversations/$conversationId/leave');
+
+  // ---- 群文件 ----
+
+  Future<List<ConversationFile>> listFiles(int conversationId) async {
+    final body = await _apiClient.get('/conversations/$conversationId/files');
+    if (body is List) {
+      return body
+          .whereType<Map>()
+          .map((e) => ConversationFile.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<ConversationFile> addFile(
+    int conversationId, {
+    required String name,
+    required String url,
+    required int size,
+  }) async {
+    final body = await _apiClient.post(
+      '/conversations/$conversationId/files',
+      data: {'name': name, 'url': url, 'size': size},
+    );
+    return ConversationFile.fromJson(body);
+  }
+
+  Future<void> removeFile(int fileId) => _apiClient.delete('/files/$fileId');
+
+  // ---- 媒体上传 ----
+
+  /// 上传媒体文件拿站内 URL（消息正文只存 URL）。
+  Future<UploadResult> uploadMedia({
+    required String kind,
+    required File file,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    final body = await _apiClient.upload(
+      path: '/upload',
+      file: file,
+      fieldName: 'file',
+      queryParameters: {'kind': kind},
+      onSendProgress: onProgress,
+    );
+    return UploadResult.fromJson(body);
+  }
+
+  // ---- 消息搜索 / 收藏 ----
+
+  Future<List<SearchHit>> searchMessages(String keyword, {int? convId}) async {
+    final body = await _apiClient.get(
+      '/search/messages',
+      queryParameters: {'kw': keyword, 'convId': ?convId, 'limit': 30},
+    );
+    if (body is List) {
+      return body
+          .whereType<Map>()
+          .map((e) => SearchHit.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<FavoriteItem>> listFavorites() async {
+    final body = await _apiClient.get('/favorites', queryParameters: {'limit': 200});
+    if (body is List) {
+      return body
+          .whereType<Map>()
+          .map((e) => FavoriteItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<void> addFavorite(int messageId) =>
+      _apiClient.post('/messages/$messageId/favorite');
+
+  Future<void> removeFavorite(int messageId) =>
+      _apiClient.delete('/messages/$messageId/favorite');
+
+  Future<bool> isFavorited(int messageId) async {
+    final favorites = await listFavorites();
+    return favorites.any((f) => f.messageId == messageId);
+  }
+
+  List<ConversationMember> _members(dynamic body) {
     if (body is List) {
       return body
           .whereType<Map>()

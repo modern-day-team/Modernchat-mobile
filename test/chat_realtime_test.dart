@@ -73,6 +73,67 @@ class _FakeChatRepository implements ChatRepository {
   @override
   Future<List<ConversationMember>> listMembers(int conversationId) async =>
       const [];
+
+  @override
+  Future<void> inviteMembers(int conversationId, List<int> userIds) async {}
+
+  @override
+  Future<void> kickMember(int conversationId, int userId) async {}
+
+  @override
+  Future<void> setAdmin(int conversationId, int userId, bool admin) async {}
+
+  @override
+  Future<void> muteMember(int conversationId, int userId, int minutes) async {}
+
+  @override
+  Future<void> setMuteAll(int conversationId, bool muted) async {}
+
+  @override
+  Future<void> transferOwner(int conversationId, int userId) async {}
+
+  @override
+  Future<void> setAnnouncement(int conversationId, String content) async {}
+
+  @override
+  Future<void> leaveGroup(int conversationId) async {}
+
+  @override
+  Future<List<ConversationFile>> listFiles(int conversationId) async =>
+      const [];
+
+  @override
+  Future<ConversationFile> addFile(
+    int conversationId, {
+    required String name,
+    required String url,
+    required int size,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> removeFile(int fileId) async {}
+
+  @override
+  Future<UploadResult> uploadMedia({
+    required String kind,
+    required File file,
+    void Function(int sent, int total)? onProgress,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<List<SearchHit>> searchMessages(String keyword, {int? convId}) async =>
+      const [];
+
+  @override
+  Future<List<FavoriteItem>> listFavorites() async => const [];
+
+  @override
+  Future<void> addFavorite(int messageId) async {}
+
+  @override
+  Future<void> removeFavorite(int messageId) async {}
 }
 
 void main() {
@@ -125,7 +186,7 @@ void main() {
       });
     });
 
-    test('error 帧不带 convId 也能清理对应的乐观消息', () async {
+    test('error 帧把乐观消息标记为失败（保留气泡可重发，不移除）', () async {
       final sub = container.listen(
         messageListProvider(1),
         (previous, next) {},
@@ -139,6 +200,7 @@ void main() {
       final optimistic = container.read(messageListProvider(1)).requireValue;
       expect(optimistic, hasLength(1));
       final clientMsgId = optimistic.single.clientMsgId;
+      expect(optimistic.single.pending, isTrue);
 
       ws.emit(WsEvent.fromJson(<String, dynamic>{
         'type': 'error',
@@ -148,11 +210,18 @@ void main() {
 
       await Future<void>.delayed(const Duration(milliseconds: 150));
 
-      expect(
-        container.read(messageListProvider(1)).requireValue,
-        isEmpty,
-        reason: '发送失败的消息不应永久停留在列表里',
-      );
+      final after = container.read(messageListProvider(1)).requireValue;
+      // 与主仓库/桌面端口径一致：失败消息保留在列表里，标记 failed 供点击重发
+      expect(after, hasLength(1));
+      expect(after.single.failed, isTrue);
+      expect(after.single.pending, isFalse);
+      expect(after.single.clientMsgId, equals(clientMsgId));
+
+      // 重发走同一 clientMsgId（服务端幂等）
+      notifier.resend(after.single);
+      final resent = container.read(messageListProvider(1)).requireValue;
+      expect(resent.single.pending, isTrue);
+      expect(resent.single.failed, isFalse);
     });
   });
 }

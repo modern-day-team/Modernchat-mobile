@@ -1,5 +1,6 @@
 // 登录态与路由守卫回归：登录态布尔值变化时重建 GoRouter 不抛异常，并正确落地页面。
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +68,51 @@ class _FakeChatRepository implements ChatRepository {
   @override
   Future<List<ConversationMember>> listMembers(int conversationId) async =>
       const [];
+  @override
+  Future<void> inviteMembers(int conversationId, List<int> userIds) async {}
+  @override
+  Future<void> kickMember(int conversationId, int userId) async {}
+  @override
+  Future<void> setAdmin(int conversationId, int userId, bool admin) async {}
+  @override
+  Future<void> muteMember(int conversationId, int userId, int minutes) async {}
+  @override
+  Future<void> setMuteAll(int conversationId, bool muted) async {}
+  @override
+  Future<void> transferOwner(int conversationId, int userId) async {}
+  @override
+  Future<void> setAnnouncement(int conversationId, String content) async {}
+  @override
+  Future<void> leaveGroup(int conversationId) async {}
+  @override
+  Future<List<ConversationFile>> listFiles(int conversationId) async =>
+      const [];
+  @override
+  Future<ConversationFile> addFile(
+    int conversationId, {
+    required String name,
+    required String url,
+    required int size,
+  }) =>
+      throw UnimplementedError();
+  @override
+  Future<void> removeFile(int fileId) async {}
+  @override
+  Future<UploadResult> uploadMedia({
+    required String kind,
+    required File file,
+    void Function(int sent, int total)? onProgress,
+  }) =>
+      throw UnimplementedError();
+  @override
+  Future<List<SearchHit>> searchMessages(String keyword, {int? convId}) async =>
+      const [];
+  @override
+  Future<List<FavoriteItem>> listFavorites() async => const [];
+  @override
+  Future<void> addFavorite(int messageId) async {}
+  @override
+  Future<void> removeFavorite(int messageId) async {}
 }
 
 class _FakeContactsRepository implements ContactsRepository {

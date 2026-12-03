@@ -106,7 +106,14 @@ lib/
 - 认证：登录/注册返回 `{token, user}`，token 存**系统安全存储**（Android Keystore / iOS Keychain，`flutter_secure_storage`）并在每次请求注入 `Authorization: Bearer <token>`；首次启动会把旧版 SharedPreferences 的明文令牌迁移到安全存储并删除旧值。启动用 `/api/me` 恢复会话。
 - 领域模型位于 `lib/core/model/`，字段与 API §13 对齐，JSON 解析统一走 `json_helpers.dart` 兼容数字/字符串 ID。
 - 实时消息：`WsClient` 实现 `/ws?token=` 握手、25 秒心跳及 8 种上行帧；`message`/`recall`/`message_update` 等下行帧在 `chat_providers.dart` 就地更新状态，消息发送使用 clientMsgId 乐观消息。
-- 范围：当前已覆盖认证、会话列表、消息收发、联系人/好友申请、设置与退出；群管理、文件上传、搜索消息详情、管理后台等接口尚未做 UI。
+- 范围：当前已覆盖认证、会话列表、**图片/语音/视频消息**、**消息操作（引用/转发/收藏/表情回应/编辑/撤回/仅自己删除）**、**群管理（成员/管理员/禁言/公告/转让/邀请/群文件）**、**全局消息搜索**、联系人/好友申请、设置与退出；管理后台界面未做（桌面/Web 端覆盖）。
+
+### 媒体消息与群文件
+
+- 上传统一走 `POST /api/upload?kind=image|audio|video|file`（`ApiClient.upload`），消息正文只存返回的站内 URL；服务端会把静态图统一转 WebP，移动端无需本地压缩。
+- 语音录制用 `record`（AAC/m4a，60s 上限、过短拒绝）；播放用 `audioplayers`；视频用 `video_player` 内联播放。服务端 audio kind 按 ftyp 容器识别，m4a 可上传。
+- 群文件是目录项（消息里没有 file 类型）：群文件页上传时先 `upload(kind=file)` 再 `POST /conversations/:id/files` 记账，删除需上传者或群主身份。
+- 权限：Android 已声明 RECORD_AUDIO / READ_MEDIA_*（13+ 相册选择器免权限），iOS Info.plist 已声明麦克风/相册/相机用途。
 
 ## 相关项目
 
