@@ -1,5 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/admin/data/datasources/admin_remote_datasource.dart';
+import '../features/admin/data/repositories/admin_repository_impl.dart';
+import '../features/admin/domain/repositories/admin_repository.dart';
 import '../features/auth/data/datasources/auth_remote_datasource.dart';
 import '../features/auth/data/repositories/auth_repository_impl.dart';
 import '../features/auth/domain/repositories/auth_repository.dart';
@@ -30,5 +33,11 @@ final chatRepositoryProvider = Provider<ChatRepository>((ref) {
 final contactsRepositoryProvider = Provider<ContactsRepository>((ref) {
   return ContactsRepositoryImpl(
     ContactsRemoteDataSource(ref.watch(apiClientProvider)),
+  );
+});
+
+final adminRepositoryProvider = Provider<AdminRepository>((ref) {
+  return AdminRepositoryImpl(
+    AdminRemoteDataSource(ref.watch(apiClientProvider)),
   );
 });

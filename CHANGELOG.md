@@ -1,5 +1,11 @@
 # 更新日志
 
+## [未发布-管理后台]
+
+- feat(admin)：新增站长后台（设置页入口，仅 admin 角色可见）——概览统计（用户/会话/消息/插件/在线/运行时长，按主仓库 §3.2 分组口径解析）、用户管理（按用户名/昵称搜索 + 正常/封禁筛选 + 上拉分页，封禁 1 天/永久、解封、强制下线、随机重置密码并一次性展示明文）、插件全局下架（按 name 聚合列表 + 开关）
+- feat(admin)：新增 admin feature 四层结构（domain 实体与仓储抽象 / data 数据源与实现 / presentation provider 与页面），并在 `di/repository_providers.dart` 注册 `adminRepositoryProvider`（唯一组装点）
+- test：新增 `admin_models_test.dart`——统计分组解析、缺字段兜底、角色与封禁态判定（16/16 绿）
+
 ## [未发布]
 
 - feat(media)：补齐图片 / 语音 / 视频消息全链路——`image_picker` 选图选视频、`record` 语音录制（m4a/AAC，服务端 audio kind 按 ftyp 容器接受）、`audioplayers` 语音播放（进度条）、`video_player` 视频内联播放；上传走 `POST /upload?kind=`（`ApiClient.upload` multipart 首次启用），消息正文只存站内 URL；气泡按 msgType 分支渲染，图片/表情/视频/语音各有专属视图

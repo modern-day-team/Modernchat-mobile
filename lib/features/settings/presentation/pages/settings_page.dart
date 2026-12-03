@@ -7,6 +7,7 @@ import '../../../../core/network/network.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/ui/ui.dart';
+import '../../../admin/presentation/pages/admin_page.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -68,6 +69,21 @@ class SettingsPage extends ConsumerWidget {
                     onTap: () => context.push('/qr-confirm'),
                   ),
                 ),
+                // 站长后台入口（仅 admin 角色可见）
+                if (user?.isAdmin == true) ...[
+                  const SizedBox(height: AppTokens.spaceLg),
+                  _sectionTitle(theme, '站长'),
+                  Card(
+                    child: _row(
+                      icon: Icons.admin_panel_settings_outlined,
+                      label: '站长后台',
+                      value: '',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AdminPage()),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: AppTokens.spaceLg),
                 _sectionTitle(theme, '关于'),
                 Card(
