@@ -9,6 +9,9 @@ object Version {
     private const val KUIKLY_VERSION = "2.32.0"
     private const val KOTLIN_VERSION = "2.0.21"
 
+    /** 网络层 Ktor 版本 */
+    const val KTOR_VERSION = "3.0.3"
+
     fun getKuiklyVersion(): String {
         return "$KUIKLY_VERSION-$KOTLIN_VERSION"
     }

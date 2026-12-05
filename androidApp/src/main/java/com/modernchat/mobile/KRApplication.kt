@@ -1,12 +1,14 @@
 package com.modernchat.mobile
 
 import android.app.Application
+import com.modernchat.mobile.storage.Prefs
 
 class KRApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Prefs.init(this)
     }
 
     companion object {

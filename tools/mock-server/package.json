@@ -1,0 +1,13 @@
+{
+  "name": "modernchat-mock-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "移动端联调用的最小后端模拟器（契约对齐 docs/backend/后端需求规格.md）",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

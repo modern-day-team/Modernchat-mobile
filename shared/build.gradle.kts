@@ -5,6 +5,7 @@ plugins {
     id("com.android.library")
     id("com.google.devtools.ksp")
     id("com.tencent.kuikly-open.kuikly")
+    kotlin("plugin.serialization")
 }
 
 val KEY_PAGE_NAME = "pageName"
@@ -39,6 +40,14 @@ kotlin {
                 api("com.tencent.kuikly-open:core:${Version.getKuiklyVersion()}")
                 // @Page 等路由注解
                 api("com.tencent.kuikly-open:core-annotations:${Version.getKuiklyVersion()}")
+
+                // 网络与序列化
+                implementation("io.ktor:ktor-client-core:${Version.KTOR_VERSION}")
+                implementation("io.ktor:ktor-client-content-negotiation:${Version.KTOR_VERSION}")
+                implementation("io.ktor:ktor-client-websockets:${Version.KTOR_VERSION}")
+                implementation("io.ktor:ktor-serialization-kotlinx-json:${Version.KTOR_VERSION}")
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
             }
         }
         val commonTest by getting {
@@ -49,6 +58,7 @@ kotlin {
         val androidMain by getting {
             dependencies {
                 api("com.tencent.kuikly-open:core-render-android:${Version.getKuiklyVersion()}")
+                implementation("io.ktor:ktor-client-okhttp:${Version.KTOR_VERSION}")
             }
         }
     }
