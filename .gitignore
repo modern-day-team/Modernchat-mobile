@@ -1,0 +1,41 @@
+# Gradle
+.gradle/
+build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Kotlin
+.kotlin/
+kotlin-js-store/
+
+# Android
+captures/
+.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# iOS
+iosApp/Pods/
+iosApp/build/
+xcuserdata/
+*.xcuserstate
+
+# H5 / 小程序
+node_modules/
+h5App/dist/
+miniApp/dist/
+
+# 发布产物
+dist-release/
+
+# 系统
+.DS_Store
+Thumbs.db

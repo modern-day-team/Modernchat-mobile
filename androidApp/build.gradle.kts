@@ -1,0 +1,51 @@
+plugins {
+    id("com.android.application")
+    kotlin("android")
+}
+
+android {
+    namespace = "com.modernchat.mobile"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.modernchat.mobile"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = "1.8"
+    }
+
+    lint {
+        // AGP 7.4.2 的旧版 UAST 无法解析 Kotlin 2.x 源码，会对 Manifest 里的类误报；
+        // 代码检查交给 IDE / 独立 lint 任务。
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+dependencies {
+    implementation(project(":shared"))
+
+    implementation("androidx.core:core-ktx:1.9.0")
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("com.google.android.material:material:1.8.0")
+
+    // Kuikly 的图片加载能力由宿主实现，这里用 Glide
+    implementation("com.github.bumptech.glide:glide:4.12.0")
+}
