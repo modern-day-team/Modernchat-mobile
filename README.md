@@ -70,6 +70,14 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 2. 重新构建即可，KSP 会自动把页面注册进 `KuiklyCoreEntry`。
 3. 跳转：`acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Xxx", pageData)`。
 
+## 跨端契约自检
+
+`test/fixtures/contracts/ws_frames.json` 与 `ws_frames.sha256` 来自 `Modernchat-new/contracts`，按该目录 `README.md` 的流程与主仓金样本同步。`shared/src/androidUnitTest/kotlin/com/modernchat/mobile/ContractFramesTest.kt` 会校验指纹、JSON 结构与新增帧口径（含 `e2ee_state`），防止移动端与主仓协议漂移。
+
+```powershell
+.\gradlew.bat :shared:testDebugUnitTest
+```
+
 ## 已知坑（本仓库已规避）
 
 - **中文路径**：工程位于中文目录，AGP 默认拒绝构建，`gradle.properties` 已加 `android.overridePathCheck=true`。
