@@ -9,12 +9,12 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 功能 | 说明 |
 | --- | --- |
 | 登录 / 退出 | `POST /api/auth/login`，Bearer JWT；token + 用户信息落 SharedPreferences，重启免登录；401 / `kicked` 自动回登录页 |
-| 主界面（微信式） | 底部四 Tab：**微信 / 通讯录 / 发现 / 我**，内容区绝对叠放切换；微信 Tab 标题显示总未读，Tab 带选中指示条 |
+| 主界面（微信式） | 底部四 Tab：**微信 / 通讯录 / 发现 / 我**，内容区绝对叠放切换；微信 Tab 标题与角标显示总未读，通讯录 Tab 角标显示待处理好友申请，Tab 带选中指示条 |
 | 会话列表 | `GET /api/conversations`，头像/昵称/最后消息预览/时间/未读数；WS 收到 `message`、`conv_change`、`read` 自动刷新 |
-| 通讯录 Tab | 新的朋友（待处理申请数）→ 好友申请页；群聊列表直接进群；好友列表（昵称/用户名），有单聊会话时直接进聊天 |
+| 通讯录 Tab | 顶栏本地搜索（按昵称/用户名/群名过滤）；新的朋友（待处理申请数）→ 好友申请页；群聊列表直接进群；好友列表（昵称/用户名），有单聊会话时直接进聊天 |
 | 发现 Tab | 朋友圈 / 扫一扫入口（后端暂无朋友圈接口，入口为占位提示） |
 | 我 Tab | 资料卡（服务端刷新）、个人信息 / 登录设备 / 两步验证入口、关于、退出登录 |
-| 聊天页 | `GET /api/conversations/:id/messages` 拉最新一页并支持 `beforeId` 加载更早；文本消息经 WS `chat` 帧发送（`clientMsgId` 幂等 + 乐观消息对账 + 失败标记）；收到 `message` 实时追加 |
+| 聊天页 | `GET /api/conversations/:id/messages` 拉最新一页并支持 `beforeId` 加载更早；上滑查看历史时右下角出现「回到底部」，新消息不再强制打断阅读；文本消息经 WS `chat` 帧发送（`clientMsgId` 幂等 + 乐观消息对账 + 失败标记）；收到 `message` 实时追加 |
 | 图片消息 | 输入栏 🖼 按钮 → **原生相册选图**（Kuikly 原生模块桥：选图 + 压缩 1600px + 上传在宿主完成）→ WS `chat` 帧 `msgType=image` → 气泡 `Image` 渲染（附件带 Bearer 加载） |
 | 语音消息 | 输入栏 🎤 按钮 → MediaRecorder 录制（m4a）→ `POST /api/upload?kind=audio` → WS `msgType=audio`；点击语音气泡用 MediaPlayer 播放（附件带 Bearer 先下载缓存） |
 | 图片/视频（应用内） | 点击图片/视频 → **原生全屏查看器**：图片支持双指缩放/拖动/双击放大、点击或「关闭」退出；视频用 **ExoPlayer 边下边播**（带 Bearer 请求头），原生控制器支持播放/暂停、±15s、进度条与时间、缓冲百分比提示，均不跳系统应用 |

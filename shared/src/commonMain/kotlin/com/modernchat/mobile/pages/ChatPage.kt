@@ -271,6 +271,33 @@ internal class ChatPage : Pager() {
                 }
             }
 
+            // 回到底部（用户上滑查看历史时显示）
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    right(16f)
+                    bottom(84f)
+                    width(42f)
+                    height(42f)
+                    borderRadius(21f)
+                    backgroundColor(McColor.card)
+                    boxShadow(McColor.shadowCard)
+                    allCenter()
+                    visibility(!ctx.stickBottom)
+                }
+                Text {
+                    attr {
+                        text("↓")
+                        fontSize(18f)
+                        fontWeightMedium()
+                        color(McColor.primary)
+                    }
+                }
+                event {
+                    click { ctx.scrollToBottom() }
+                }
+            }
+
             // 对方正在输入
             Text {
                 attr {
@@ -917,7 +944,7 @@ internal class ChatPage : Pager() {
         }
     }
 
-    private fun scrollToBottom() {
+    internal fun scrollToBottom() {
         // 列表按需布局（尤其图片消息），内容高度要过一会儿才稳定：多次校正到最新消息
         stickBottom = true
         for (delay in intArrayOf(60, 350, 800, 1400)) {

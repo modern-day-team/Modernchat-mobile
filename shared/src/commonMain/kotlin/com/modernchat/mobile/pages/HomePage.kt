@@ -32,6 +32,7 @@ import com.tencent.kuikly.core.reactive.handler.observableList
 import com.tencent.kuikly.core.timer.setTimeout
 import com.tencent.kuikly.core.views.List
 import com.tencent.kuikly.core.views.Image
+import com.tencent.kuikly.core.views.Input
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
 import kotlinx.serialization.json.JsonObject
@@ -48,8 +49,11 @@ internal class HomePage : Pager() {
     /** 底部 Tab：0 微信 1 通讯录 2 发现 3 我 */
     internal var tab by observable(0)
     internal val groupConvs by observableList<ConversationDto>()
+    internal val filteredGroups by observableList<ConversationDto>()
     internal val friends by observableList<FriendItemDto>()
+    internal val filteredFriends by observableList<FriendItemDto>()
     internal val friendRequests by observableList<FriendRequestDto>()
+    internal var contactKeyword by observable("")
     internal var me by observable<UserDto?>(null)
     /** 轻提示（发现/通讯录占位功能用），3 秒自动消失 */
     internal var toast by observable("")
@@ -62,6 +66,7 @@ internal class HomePage : Pager() {
 
     internal fun rebuildDisplayed() {
         groupConvs.diffUpdate(conversations.filter { it.type == 2 && !it.archived })
+        applyContactFilter()
         displayed.diffUpdate(
             conversations
                 .filter { it.archived == showArchived }
@@ -75,6 +80,22 @@ internal class HomePage : Pager() {
     internal fun archivedCount(): Int = conversations.count { it.archived }
 
     internal fun totalUnread(): Int = conversations.sumOf { it.unreadCount }
+
+    /** 通讯录本地搜索：按昵称/用户名过滤好友，按群名过滤群聊 */
+    internal fun applyContactFilter() {
+        val kw = contactKeyword.trim()
+        filteredFriends.diffUpdate(
+            if (kw.isEmpty()) friends.toList()
+            else friends.filter {
+                it.friend.nickname.contains(kw, ignoreCase = true) ||
+                    it.friend.username.contains(kw, ignoreCase = true)
+            },
+        )
+        filteredGroups.diffUpdate(
+            if (kw.isEmpty()) groupConvs.toList()
+            else groupConvs.filter { it.displayName().contains(kw, ignoreCase = true) },
+        )
+    }
 
     internal fun pendingFriendCount(): Int = friendRequests.size
 
@@ -358,7 +379,12 @@ internal class HomePage : Pager() {
     internal fun loadContacts() {
         ChatRuntime.io {
             runCatching { ChatRuntime.loadFriends() }
-                .onSuccess { list -> runOnKuikly { friends.diffUpdate(list) } }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        friends.diffUpdate(list)
+                        applyContactFilter()
+                    }
+                }
                 .onFailure { e -> McLog.e("MC", "load friends failed: ${e.message}") }
         }
         ChatRuntime.io {
@@ -663,6 +689,36 @@ private fun ViewContainer<*, *>.contactsTab(page: HomePage) {
             rightText = "添加",
             onRight = { page.openFriends() },
         )
+        // 本地搜索框
+        View {
+            attr {
+                height(40f)
+                marginLeft(12f)
+                marginRight(12f)
+                marginTop(8f)
+                backgroundColor(McColor.card)
+                borderRadius(20f)
+                flexDirectionRow()
+                alignItemsCenter()
+                paddingLeft(14f)
+            }
+            Input {
+                attr {
+                    flex(1f)
+                    height(40f)
+                    fontSize(14f)
+                    color(McColor.text)
+                    placeholderColor(McColor.textHint)
+                    placeholder("搜索好友 / 群聊")
+                }
+                event {
+                    textDidChange {
+                        page.contactKeyword = it.text
+                        page.applyContactFilter()
+                    }
+                }
+            }
+        }
         List {
             attr {
                 flex(1f)
@@ -678,8 +734,8 @@ private fun ViewContainer<*, *>.contactsTab(page: HomePage) {
             contactsHeader("群聊")
             View {
                 attr {
-                    height(if (page.groupConvs.isEmpty()) 40f else 0f)
-                    visibility(page.groupConvs.isEmpty())
+                    height(if (page.filteredGroups.isEmpty()) 40f else 0f)
+                    visibility(page.filteredGroups.isEmpty())
                     allCenter()
                 }
                 Text {
@@ -690,7 +746,7 @@ private fun ViewContainer<*, *>.contactsTab(page: HomePage) {
                     }
                 }
             }
-            vfor({ page.groupConvs }) { conv ->
+            vfor({ page.filteredGroups }) { conv ->
                 conversationRow(
                     conv = conv,
                     onClick = { page.openChat(conv) },
@@ -701,8 +757,8 @@ private fun ViewContainer<*, *>.contactsTab(page: HomePage) {
             contactsHeader("好友")
             View {
                 attr {
-                    height(if (page.friends.isEmpty()) 40f else 0f)
-                    visibility(page.friends.isEmpty())
+                    height(if (page.filteredFriends.isEmpty()) 40f else 0f)
+                    visibility(page.filteredFriends.isEmpty())
                     allCenter()
                 }
                 Text {
@@ -713,7 +769,7 @@ private fun ViewContainer<*, *>.contactsTab(page: HomePage) {
                     }
                 }
             }
-            vfor({ page.friends }) { item ->
+            vfor({ page.filteredFriends }) { item ->
                 friendListRow(item.friend.nickname, item.friend.username, item.friend.avatarColor) {
                     page.openFriendChat(item)
                 }
@@ -890,14 +946,19 @@ private fun ViewContainer<*, *>.bottomBar(page: HomePage) {
             backgroundColor(McColor.card)
             boxShadow(McColor.shadowTopBar)
         }
-        tabButton("微信", 0, page)
-        tabButton("通讯录", 1, page)
+        tabButton("微信", 0, page) { page.totalUnread() }
+        tabButton("通讯录", 1, page) { page.pendingFriendCount() }
         tabButton("发现", 2, page)
         tabButton("我", 3, page)
     }
 }
 
-private fun ViewContainer<*, *>.tabButton(label: String, index: Int, page: HomePage) {
+private fun ViewContainer<*, *>.tabButton(
+    label: String,
+    index: Int,
+    page: HomePage,
+    badge: () -> Int = { 0 },
+) {
     View {
         attr {
             flex(1f)
@@ -913,13 +974,40 @@ private fun ViewContainer<*, *>.tabButton(label: String, index: Int, page: HomeP
                 backgroundColor(if (page.tab == index) McColor.primary else Color(0x00000000))
             }
         }
-        Text {
+        View {
             attr {
-                text(label)
-                fontSize(13f)
-                fontWeightMedium()
-                color(if (page.tab == index) McColor.primary else McColor.textSub)
+                flexDirectionRow()
+                alignItemsCenter()
                 marginTop(5f)
+            }
+            Text {
+                attr {
+                    text(label)
+                    fontSize(13f)
+                    fontWeightMedium()
+                    color(if (page.tab == index) McColor.primary else McColor.textSub)
+                }
+            }
+            // 未读/待办角标
+            View {
+                attr {
+                    height(14f)
+                    minWidth(14f)
+                    borderRadius(7f)
+                    backgroundColor(McColor.danger)
+                    paddingLeft(4f)
+                    paddingRight(4f)
+                    allCenter()
+                    marginLeft(3f)
+                    visibility(badge() > 0)
+                }
+                Text {
+                    attr {
+                        text(if (badge() > 99) "99+" else "${badge()}")
+                        fontSize(9f)
+                        color(Color.WHITE)
+                    }
+                }
             }
         }
         event { click { page.switchTab(index) } }
