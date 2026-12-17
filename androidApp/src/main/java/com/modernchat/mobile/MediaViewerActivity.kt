@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
-import android.media.MediaPlayer
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
@@ -15,10 +14,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.MediaController
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.VideoView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.WindowCompat
@@ -26,14 +23,21 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.modernchat.mobile.config.AppConfig
 import okhttp3.OkHttpClient
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import okhttp3.Request
-import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
 /**
- * 原生媒体查看器：全屏查看图片（双指缩放/拖动/双击放大）或播放视频（原生 VideoView + 控制条）。
- * 附件需要登录态，图片与视频均带 Bearer 拉取，视频先缓存到本地再播放。
+ * 原生媒体查看器：全屏查看图片（双指缩放/拖动/双击放大）或播放视频（ExoPlayer 边下边播）。
+ * 附件需要登录态，图片与视频请求均带 Bearer。
  */
 class MediaViewerActivity : AppCompatActivity() {
 
@@ -45,6 +49,9 @@ class MediaViewerActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var progress: ProgressBar
     private lateinit var hint: TextView
+
+    private var player: ExoPlayer? = null
+    private lateinit var bufferingHud: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +90,25 @@ class MediaViewerActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             ),
+        )
+
+        bufferingHud = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x88000000.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            visibility = View.GONE
+        }
+        root.addView(
+            bufferingHud,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START,
+            ).apply { topMargin = dp(32); leftMargin = dp(14) },
         )
 
         val close = TextView(this).apply {
@@ -176,59 +202,77 @@ class MediaViewerActivity : AppCompatActivity() {
     // ---- 视频 ----
 
     private fun playVideo(url: String) {
-        Thread {
-            val file = runCatching { downloadVideo(url) }.getOrNull()
-            runOnUiThread {
-                progress.visibility = View.GONE
-                if (file == null) {
-                    showError("视频加载失败")
-                    return@runOnUiThread
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(
+                mapOf("Authorization" to "Bearer ${authToken()}").filterValues { it != "Bearer " },
+            )
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+        val exo = ExoPlayer.Builder(this).build()
+        player = exo
+        exo.setMediaSource(
+            DefaultMediaSourceFactory(httpFactory).createMediaSource(MediaItem.fromUri(url)),
+        )
+        val playerView = PlayerView(this).apply {
+            player = exo
+            useController = true
+            controllerAutoShow = true
+            controllerShowTimeoutMs = 4000
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            setKeepScreenOn(true)
+        }
+        root.addView(
+            playerView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+        progress.visibility = View.GONE
+
+        exo.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        bufferingHud.visibility = View.VISIBLE
+                        bufferingHud.text = "缓冲中 ${exo.bufferedPercentage}%"
+                    }
+                    Player.STATE_READY -> {
+                        bufferingHud.visibility = View.GONE
+                        hint.visibility = View.GONE
+                    }
+                    Player.STATE_ENDED -> bufferingHud.visibility = View.GONE
+                    else -> Unit
                 }
-                val video = VideoView(this)
-                root.addView(
-                    video,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        Gravity.CENTER,
-                    ),
-                )
-                val controller = MediaController(this)
-                video.setMediaController(controller)
-                controller.setAnchorView(video)
-                video.setVideoPath(file.absolutePath)
-                video.setOnPreparedListener { mp: MediaPlayer ->
-                    mp.isLooping = false
-                    video.start()
-                }
-                video.setOnErrorListener { _, _, _ ->
-                    showError("视频无法播放")
-                    true
-                }
-                video.requestFocus()
             }
-        }.start()
+
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (p.playbackState == Player.STATE_BUFFERING) {
+                    bufferingHud.text = "缓冲中 ${p.bufferedPercentage}%"
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                bufferingHud.visibility = View.GONE
+                showError("视频播放失败：${error.errorCodeName}")
+            }
+        })
+        exo.prepare()
+        exo.playWhenReady = true
     }
 
-    private fun downloadVideo(url: String): File? {
-        val dir = File(cacheDir, "media").apply { mkdirs() }
-        val target = File(dir, "viewer_${url.hashCode()}.mp4")
-        if (target.exists() && target.length() > 0) return target
-        val request = Request.Builder().url(url).apply {
-            authToken().takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") }
-        }.build()
-        okHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body ?: return null
-            val tmp = File(dir, "viewer_${url.hashCode()}.tmp")
-            tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
-            if (tmp.length() <= 0) return null
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            return target
-        }
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player?.release()
+        player = null
     }
 
     // ---- 工具 ----

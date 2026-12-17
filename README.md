@@ -17,7 +17,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 聊天页 | `GET /api/conversations/:id/messages` 拉最新一页并支持 `beforeId` 加载更早；文本消息经 WS `chat` 帧发送（`clientMsgId` 幂等 + 乐观消息对账 + 失败标记）；收到 `message` 实时追加 |
 | 图片消息 | 输入栏 🖼 按钮 → **原生相册选图**（Kuikly 原生模块桥：选图 + 压缩 1600px + 上传在宿主完成）→ WS `chat` 帧 `msgType=image` → 气泡 `Image` 渲染（附件带 Bearer 加载） |
 | 语音消息 | 输入栏 🎤 按钮 → MediaRecorder 录制（m4a）→ `POST /api/upload?kind=audio` → WS `msgType=audio`；点击语音气泡用 MediaPlayer 播放（附件带 Bearer 先下载缓存） |
-| 图片/视频（应用内） | 点击图片/视频 → **原生全屏查看器**：图片支持双指缩放/拖动/双击放大、点击或「关闭」退出；视频带 Bearer 缓存后由原生 VideoView + 控制条播放，均不跳系统应用 |
+| 图片/视频（应用内） | 点击图片/视频 → **原生全屏查看器**：图片支持双指缩放/拖动/双击放大、点击或「关闭」退出；视频用 **ExoPlayer 边下边播**（带 Bearer 请求头），原生控制器支持播放/暂停、±15s、进度条与时间、缓冲百分比提示，均不跳系统应用 |
 | 文件 | 点击文件消息 → 原生模块带 Bearer 下载到缓存 → FileProvider + 系统查看器打开 |
 | 消息交互 | 长按消息弹操作层：**表情回应**（WS `reaction`）、**撤回**（WS `recall`，2 分钟时限由服务端校验）、**编辑**（WS `edit`，5 分钟内，显示「已编辑」）、**引用回复**（`chat` 帧带 `replyToId`，气泡内渲染引用摘要）、**转发**；`typing` 帧节流上报、撤回/编辑/reaction 帧实时局部更新；发送失败的气泡显示「发送失败，点此重试」 |
 | 会话管理 | 长按会话：置顶 / 免打扰 / 归档（主列表过滤 + 归档入口切换）/ 删除会话；置顶排序、📌/🔕 标记、乐观更新 |
@@ -42,6 +42,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | AGP / Gradle | 7.4.2 / 7.6.3 | wrapper 指向腾讯云镜像 |
 | JDK | 17 | 必须 17，21 与当前 AGP/KGP 组合不兼容 |
 | Ktor | 3.0.3 | REST + WebSocket（OkHttp 引擎） |
+| Media3 / ExoPlayer | 1.4.1 | 应用内视频流式播放（media3-exoplayer + media3-ui） |
 | compileSdk / minSdk | 34 / 24 | |
 
 版本集中在 `buildSrc/src/main/java/Version.kt` 与根 `build.gradle.kts`。

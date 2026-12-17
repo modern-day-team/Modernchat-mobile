@@ -50,4 +50,7 @@ dependencies {
     implementation("com.github.bumptech.glide:glide:4.12.0")
     // 附件 /uploads 需要带 Bearer 加载（Glide 无法注入请求头，用 OkHttp 直连）
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 视频流式播放（边下边播 + 播放进度）
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
 }
