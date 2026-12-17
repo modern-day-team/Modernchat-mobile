@@ -33,6 +33,9 @@ node_modules/
 h5App/dist/
 miniApp/dist/
 
+# 发布签名（本地保留，不入库）
+keystore.properties
+
 # 发布产物
 dist-release/
 

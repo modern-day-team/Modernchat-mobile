@@ -71,6 +71,29 @@ androidApp/                      宿主壳：Kuikly 渲染容器 + 各适配器
 tools/mock-server/               本地联调用最小后端（Node + ws）
 ```
 
+## 发布（Release）
+
+```bash
+# 1) 首次准备签名（密钥只放本地，已 gitignore）
+keytool -genkeypair -v -keystore androidApp/modernchat-release.jks -alias modernchat   -keyalg RSA -keysize 2048 -validity 3650
+
+# 2) 在仓库根目录创建 keystore.properties（已 gitignore）
+#    storeFile=androidApp/modernchat-release.jks
+#    storePassword=...
+#    keyAlias=modernchat
+#    keyPassword=...
+
+# 3) 构建正式包
+./gradlew :androidApp:assembleRelease
+# 产物：androidApp/build/outputs/apk/release/androidApp-release.apk
+
+# 4) 校验签名
+apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-release.apk
+```
+
+没有 `keystore.properties` 时 release 会退回 debug 签名，仅用于内部验证，不要对外分发。
+当前版本：`versionName 1.0.0 / versionCode 1`（`androidApp/build.gradle.kts`）。
+
 ## 环境要求
 
 - JDK 17（`JAVA_HOME` 指向它），Android SDK platform 34
