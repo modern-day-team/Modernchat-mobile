@@ -2,6 +2,8 @@ package com.modernchat.mobile.pages
 
 import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.model.ConversationDto
+import com.modernchat.mobile.data.model.FriendItemDto
+import com.modernchat.mobile.data.model.FriendRequestDto
 import com.modernchat.mobile.data.model.UserDto
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.data.net.ApiException
@@ -10,6 +12,7 @@ import com.modernchat.mobile.util.runOnKuikly
 import com.modernchat.mobile.runtime.ChatRuntime
 import com.modernchat.mobile.storage.Prefs
 import com.modernchat.mobile.ui.McColor
+import com.modernchat.mobile.ui.avatarText
 import com.modernchat.mobile.ui.colorFromHex
 import com.modernchat.mobile.ui.mcAvatar
 import com.modernchat.mobile.ui.mcBadge
@@ -28,6 +31,7 @@ import com.tencent.kuikly.core.reactive.handler.observable
 import com.tencent.kuikly.core.reactive.handler.observableList
 import com.tencent.kuikly.core.timer.setTimeout
 import com.tencent.kuikly.core.views.List
+import com.tencent.kuikly.core.views.Image
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
 import kotlinx.serialization.json.JsonObject
@@ -41,6 +45,14 @@ import kotlinx.serialization.json.jsonPrimitive
 internal class HomePage : Pager() {
 
     internal val conversations by observableList<ConversationDto>()
+    /** 底部 Tab：0 微信 1 通讯录 2 发现 3 我 */
+    internal var tab by observable(0)
+    internal val groupConvs by observableList<ConversationDto>()
+    internal val friends by observableList<FriendItemDto>()
+    internal val friendRequests by observableList<FriendRequestDto>()
+    internal var me by observable<UserDto?>(null)
+    /** 轻提示（发现/通讯录占位功能用），3 秒自动消失 */
+    internal var toast by observable("")
     /** 排序 + 归档过滤后的展示列表（vfor 需要 ObservableList） */
     private val displayed by observableList<ConversationDto>()
 
@@ -49,6 +61,7 @@ internal class HomePage : Pager() {
     internal var error by observable("")
 
     internal fun rebuildDisplayed() {
+        groupConvs.diffUpdate(conversations.filter { it.type == 2 && !it.archived })
         displayed.diffUpdate(
             conversations
                 .filter { it.archived == showArchived }
@@ -60,6 +73,10 @@ internal class HomePage : Pager() {
     }
 
     internal fun archivedCount(): Int = conversations.count { it.archived }
+
+    internal fun totalUnread(): Int = conversations.sumOf { it.unreadCount }
+
+    internal fun pendingFriendCount(): Int = friendRequests.size
 
     private val frameListener: (JsonObject) -> Unit = { frame ->
         when (frame["type"]?.jsonPrimitive?.content) {
@@ -80,6 +97,7 @@ internal class HomePage : Pager() {
     override fun created() {
         super.created()
         ChatRuntime.addSessionExpiredListener(sessionExpiredListener)
+        me = ChatRuntime.me
         restoreSession()
     }
 
@@ -97,6 +115,8 @@ internal class HomePage : Pager() {
         if (ChatRuntime.loggedIn) {
             ChatRuntime.connect()
             refreshConversations()
+            loadContacts()
+            refreshMe()
         }
     }
 
@@ -114,13 +134,25 @@ internal class HomePage : Pager() {
                 flexDirectionColumn()
             }
 
-            mcTopBar(
-                title = "ModernChat",
-                rightText = "我",
-                onRight = { ctx.openProfile() },
-                rightText2 = "通讯录",
-                onRight2 = { ctx.openFriends() },
-            )
+            // 内容区：四个 Tab 绝对叠放（只切 visibility，不占布局）
+            View {
+                attr { flex(1f) }
+
+                // ===== 微信 =====
+                View {
+                    attr {
+                        positionType(FlexPositionType.ABSOLUTE)
+                        left(0f)
+                        right(0f)
+                        top(0f)
+                        bottom(0f)
+                        flexDirectionColumn()
+                        backgroundColor(McColor.background)
+                        visibility(ctx.tab == 0)
+                    }
+                    mcTopBar(
+                        title = if (ctx.totalUnread() > 0) "微信 (${ctx.totalUnread()})" else "微信",
+                    )
 
             // 错误提示条（空时高度归零，避免占位留下空白）
             View {
@@ -291,10 +323,60 @@ internal class HomePage : Pager() {
                     convMenuItem({ "取消" }) { ctx.actionTarget = null }
                 }
             }
+                }
+
+                contactsTab(ctx)
+                discoverTab(ctx)
+                meTab(ctx)
+            }
+
+            bottomBar(ctx)
         }
     }
 
     // ---- 行为 ----
+
+    internal fun switchTab(index: Int) {
+        tab = index
+        if (index == 1) loadContacts()
+        if (index == 3) refreshMe()
+    }
+
+    internal fun showToast(message: String) {
+        toast = message
+        setTimeout(pagerId, 3000) { if (toast == message) toast = "" }
+    }
+
+    private fun refreshMe() {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.refreshMe() }
+                .onSuccess { u -> runOnKuikly { me = u } }
+        }
+    }
+
+    /** 通讯录：好友 + 待处理申请 */
+    internal fun loadContacts() {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadFriends() }
+                .onSuccess { list -> runOnKuikly { friends.diffUpdate(list) } }
+                .onFailure { e -> McLog.e("MC", "load friends failed: ${e.message}") }
+        }
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadFriendRequests() }
+                .onSuccess { list -> runOnKuikly { friendRequests.diffUpdate(list) } }
+                .onFailure { e -> McLog.e("MC", "load requests failed: ${e.message}") }
+        }
+    }
+
+    /** 点好友：有单聊会话就直接进入，没有则提示 */
+    internal fun openFriendChat(friend: FriendItemDto) {
+        val conv = conversations.firstOrNull { it.type == 1 && it.peer?.id == friend.friend.id }
+        if (conv != null) {
+            openChat(conv)
+        } else {
+            showToast("还没有与 ${friend.friend.nickname} 的会话")
+        }
+    }
 
     internal fun doLogout() {
         ChatRuntime.logout()
@@ -340,7 +422,7 @@ internal class HomePage : Pager() {
         }
     }
 
-    private fun openChat(conv: ConversationDto) {
+    internal fun openChat(conv: ConversationDto) {
         val data = JSONObject()
         data.put("convId", conv.id.toInt())
         data.put("title", conv.displayName())
@@ -424,7 +506,7 @@ internal class HomePage : Pager() {
         }
     }
 
-    private fun openProfile() {
+    internal fun openProfile() {
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Profile", JSONObject())
     }
 
@@ -432,7 +514,7 @@ internal class HomePage : Pager() {
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Search", JSONObject())
     }
 
-    private fun openFriends() {        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Friends", JSONObject())
+    internal fun openFriends() {        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Friends", JSONObject())
     }
 
     private fun openLogin() {
@@ -559,5 +641,412 @@ private fun ViewContainer<*, *>.convMenuItem(text: () -> String, danger: Boolean
         event {
             click { onClick() }
         }
+    }
+}
+// ===== 底部 Tab：通讯录 / 发现 / 我 / 底栏 =====
+
+/** 通讯录 Tab：新的朋友 + 群聊 + 好友 */
+private fun ViewContainer<*, *>.contactsTab(page: HomePage) {
+    View {
+        attr {
+            positionType(FlexPositionType.ABSOLUTE)
+            left(0f)
+            right(0f)
+            top(0f)
+            bottom(0f)
+            flexDirectionColumn()
+            backgroundColor(McColor.background)
+            visibility(page.tab == 1)
+        }
+        mcTopBar(
+            title = "通讯录",
+            rightText = "添加",
+            onRight = { page.openFriends() },
+        )
+        List {
+            attr {
+                flex(1f)
+                paddingLeft(12f)
+                paddingRight(12f)
+                paddingTop(8f)
+            }
+            contactsEntry(
+                title = "新的朋友",
+                value = if (page.pendingFriendCount() > 0) "${page.pendingFriendCount()} 条申请" else "",
+            ) { page.openFriends() }
+
+            contactsHeader("群聊")
+            View {
+                attr {
+                    height(if (page.groupConvs.isEmpty()) 40f else 0f)
+                    visibility(page.groupConvs.isEmpty())
+                    allCenter()
+                }
+                Text {
+                    attr {
+                        text("暂无群聊")
+                        fontSize(12f)
+                        color(McColor.textHint)
+                    }
+                }
+            }
+            vfor({ page.groupConvs }) { conv ->
+                conversationRow(
+                    conv = conv,
+                    onClick = { page.openChat(conv) },
+                    onLongPress = {},
+                )
+            }
+
+            contactsHeader("好友")
+            View {
+                attr {
+                    height(if (page.friends.isEmpty()) 40f else 0f)
+                    visibility(page.friends.isEmpty())
+                    allCenter()
+                }
+                Text {
+                    attr {
+                        text("还没有好友，点右上角「添加」搜索用户")
+                        fontSize(12f)
+                        color(McColor.textHint)
+                    }
+                }
+            }
+            vfor({ page.friends }) { item ->
+                friendListRow(item.friend.nickname, item.friend.username, item.friend.avatarColor) {
+                    page.openFriendChat(item)
+                }
+            }
+        }
+    }
+}
+
+/** 发现 Tab：目前后端无朋友圈接口，先提供入口与占位说明 */
+private fun ViewContainer<*, *>.discoverTab(page: HomePage) {
+    View {
+        attr {
+            positionType(FlexPositionType.ABSOLUTE)
+            left(0f)
+            right(0f)
+            top(0f)
+            bottom(0f)
+            flexDirectionColumn()
+            backgroundColor(McColor.background)
+            visibility(page.tab == 2)
+        }
+        mcTopBar(title = "发现")
+        Text {
+            attr {
+                text(page.toast)
+                fontSize(12f)
+                color(McColor.primary)
+                backgroundColor(McColor.primarySoft)
+                marginLeft(12f)
+                marginRight(12f)
+                marginTop(8f)
+                height(if (page.toast.isEmpty()) 0f else 36f)
+                visibility(page.toast.isNotEmpty())
+            }
+        }
+        List {
+            attr {
+                flex(1f)
+                paddingLeft(12f)
+                paddingRight(12f)
+                paddingTop(8f)
+            }
+            infoRow("朋友圈", "网页端提供") { page.showToast("朋友圈由 Web 端提供，移动端暂未开放") }
+            infoRow("扫一扫", "暂未开放") { page.showToast("扫一扫将在后续版本提供") }
+        }
+    }
+}
+
+/** 我 Tab：个人资料卡 + 账号入口 + 退出 */
+private fun ViewContainer<*, *>.meTab(page: HomePage) {
+    View {
+        attr {
+            positionType(FlexPositionType.ABSOLUTE)
+            left(0f)
+            right(0f)
+            top(0f)
+            bottom(0f)
+            flexDirectionColumn()
+            backgroundColor(McColor.background)
+            visibility(page.tab == 3)
+        }
+        mcTopBar(title = "我")
+        List {
+            attr {
+                flex(1f)
+                paddingLeft(12f)
+                paddingRight(12f)
+                paddingTop(8f)
+            }
+            // 资料卡
+            View {
+                attr {
+                    backgroundColor(McColor.card)
+                    borderRadius(14f)
+                    boxShadow(McColor.shadowCard)
+                    padding(16f)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                    marginBottom(12f)
+                }
+                View {
+                    attr {
+                        width(56f)
+                        height(56f)
+                        borderRadius(28f)
+                        backgroundColor(colorFromHex(page.me?.avatarColor))
+                        allCenter()
+                    }
+                    Text {
+                        attr {
+                            text(avatarText(page.me?.nickname ?: "?"))
+                            fontSize(20f)
+                            fontWeightMedium()
+                            color(Color.WHITE)
+                        }
+                    }
+                    Image {
+                        attr {
+                            positionType(FlexPositionType.ABSOLUTE)
+                            left(0f)
+                            top(0f)
+                            src(
+                                page.me?.avatar?.takeIf { it.isNotBlank() }?.let {
+                                    if (it.startsWith("http")) it else "${ChatRuntime.baseUrl}$it"
+                                } ?: ""
+                            )
+                            width(56f)
+                            height(56f)
+                            borderRadius(28f)
+                            resizeCover()
+                            visibility(!page.me?.avatar.isNullOrBlank())
+                        }
+                    }
+                }
+                View {
+                    attr {
+                        flex(1f)
+                        flexDirectionColumn()
+                        marginLeft(14f)
+                    }
+                    Text {
+                        attr {
+                            text(page.me?.nickname ?: "未登录")
+                            fontSize(18f)
+                            fontWeightBold()
+                            color(McColor.text)
+                        }
+                    }
+                    Text {
+                        attr {
+                            text("@${page.me?.username ?: ""}")
+                            fontSize(12f)
+                            color(McColor.textSub)
+                            marginTop(4f)
+                        }
+                    }
+                }
+                event {
+                    click { page.openProfile() }
+                }
+            }
+            infoRow("个人信息", "") { page.openProfile() }
+            infoRow("登录设备", "") { page.openProfile() }
+            infoRow("两步验证", "") { page.openProfile() }
+            infoRow("关于 ModernChat", "1.0.0") { page.showToast("ModernChat Mobile · Kuikly 多端") }
+            View {
+                attr {
+                    height(48f)
+                    borderRadius(10f)
+                    backgroundColor(McColor.dangerSoft)
+                    allCenter()
+                    marginTop(16f)
+                }
+                Text {
+                    attr {
+                        text("退出登录")
+                        fontSize(15f)
+                        fontWeightMedium()
+                        color(McColor.danger)
+                    }
+                }
+                event { click { page.doLogout() } }
+            }
+        }
+    }
+}
+
+/** 底部导航栏 */
+private fun ViewContainer<*, *>.bottomBar(page: HomePage) {
+    View {
+        attr {
+            height(58f)
+            flexDirectionRow()
+            backgroundColor(McColor.card)
+            boxShadow(McColor.shadowTopBar)
+        }
+        tabButton("微信", 0, page)
+        tabButton("通讯录", 1, page)
+        tabButton("发现", 2, page)
+        tabButton("我", 3, page)
+    }
+}
+
+private fun ViewContainer<*, *>.tabButton(label: String, index: Int, page: HomePage) {
+    View {
+        attr {
+            flex(1f)
+            height(58f)
+            allCenter()
+            flexDirectionColumn()
+        }
+        View {
+            attr {
+                width(22f)
+                height(3f)
+                borderRadius(2f)
+                backgroundColor(if (page.tab == index) McColor.primary else Color(0x00000000))
+            }
+        }
+        Text {
+            attr {
+                text(label)
+                fontSize(13f)
+                fontWeightMedium()
+                color(if (page.tab == index) McColor.primary else McColor.textSub)
+                marginTop(5f)
+            }
+        }
+        event { click { page.switchTab(index) } }
+    }
+}
+
+/** 通讯录条目：左侧标题 + 右侧说明 */
+private fun ViewContainer<*, *>.contactsEntry(title: String, value: String, onClick: () -> Unit) {
+    View {
+        attr {
+            height(52f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(12f)
+            paddingLeft(14f)
+            paddingRight(14f)
+            marginBottom(8f)
+        }
+        Text {
+            attr {
+                text(title)
+                fontSize(15f)
+                color(McColor.text)
+                flex(1f)
+            }
+        }
+        Text {
+            attr {
+                text(value)
+                fontSize(12f)
+                color(McColor.textSub)
+            }
+        }
+        event { click { onClick() } }
+    }
+}
+
+private fun ViewContainer<*, *>.contactsHeader(title: String) {
+    Text {
+        attr {
+            text(title)
+            fontSize(12f)
+            color(McColor.textHint)
+            marginLeft(4f)
+            marginTop(10f)
+            marginBottom(6f)
+        }
+    }
+}
+
+/** 好友行（昵称 + 用户名） */
+private fun ViewContainer<*, *>.friendListRow(name: String, username: String, color: String, onClick: () -> Unit) {
+    View {
+        attr {
+            height(60f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(12f)
+            paddingLeft(12f)
+            paddingRight(12f)
+            marginBottom(6f)
+        }
+        mcAvatar(colorFromHex(color), name, 40f)
+        View {
+            attr {
+                flex(1f)
+                flexDirectionColumn()
+                marginLeft(12f)
+            }
+            Text {
+                attr {
+                    text(name)
+                    fontSize(15f)
+                    color(McColor.text)
+                }
+            }
+            Text {
+                attr {
+                    text("@$username")
+                    fontSize(11f)
+                    color(McColor.textSub)
+                    marginTop(3f)
+                }
+            }
+        }
+        event { click { onClick() } }
+    }
+}
+
+/** 「我」页条目 */
+private fun ViewContainer<*, *>.infoRow(title: String, value: String, onClick: () -> Unit) {
+    View {
+        attr {
+            height(52f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(12f)
+            paddingLeft(16f)
+            paddingRight(16f)
+            marginBottom(8f)
+        }
+        Text {
+            attr {
+                text(title)
+                fontSize(15f)
+                color(McColor.text)
+                flex(1f)
+            }
+        }
+        Text {
+            attr {
+                text(value)
+                fontSize(12f)
+                color(McColor.textHint)
+                marginRight(6f)
+            }
+        }
+        Text {
+            attr {
+                text("›")
+                fontSize(16f)
+                color(McColor.textHint)
+            }
+        }
+        event { click { onClick() } }
     }
 }
