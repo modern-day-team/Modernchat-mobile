@@ -8,6 +8,7 @@ import com.modernchat.mobile.platform.formatTimestamp
 import com.modernchat.mobile.platform.newClientMsgId
 import com.modernchat.mobile.util.runOnKuikly
 import com.modernchat.mobile.runtime.ChatRuntime
+import com.modernchat.mobile.storage.ChatCache
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.colorFromHex
 import com.modernchat.mobile.ui.mcAvatar
@@ -35,6 +36,7 @@ import com.tencent.kuikly.core.views.List
 import com.tencent.kuikly.core.views.ListView
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -130,12 +132,14 @@ internal class ChatPage : Pager() {
 
     override fun viewDidLoad() {
         super.viewDidLoad()
+        loadCachedMessages()
         loadLatest()
     }
 
     override fun pageWillDestroy() {
         super.pageWillDestroy()
         ChatRuntime.removeFrameListener(frameListener)
+        persistMessages()
     }
 
     override fun body(): ViewBuilder {
@@ -599,17 +603,62 @@ internal class ChatPage : Pager() {
 
     // ---- 数据 ----
 
+    /** 先展示 SQLite 里的历史消息，网络回来后再覆盖 */
+    private fun loadCachedMessages() {
+        if (convId <= 0) return
+        ChatRuntime.io {
+            val raw = runCatching { ChatCache.loadMessages(convId, 100) }.getOrDefault("[]")
+            if (raw.isBlank() || raw == "[]") return@io
+            runCatching {
+                ApiClient.json.decodeFromString(ListSerializer(MessageDto.serializer()), raw)
+            }.onSuccess { list ->
+                McLog.i("MC", "cache hit: ${list.size} messages for $convId")
+                if (list.isNotEmpty()) {
+                    runOnKuikly {
+                        if (messages.isEmpty()) {
+                            messages.diffUpdate(list)
+                            scrollToBottom()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 写入最近 200 条消息到 SQLite（含本地待发消息） */
+    private fun cacheMessages(list: List<MessageDto>? = null) {
+        if (convId <= 0) return
+        ChatRuntime.io {
+            runCatching {
+                val source = list ?: messages.toList()
+                val payloads = source.takeLast(200).map {
+                    ApiClient.json.encodeToString(MessageDto.serializer(), it)
+                }
+                ChatCache.saveMessages(convId, payloads)
+            }.onFailure { e -> McLog.e("MC", "cache messages failed: ${e.message}") }
+        }
+    }
+
+    /** 页面销毁时持久化当前消息 */
+    private fun persistMessages() {
+        cacheMessages()
+    }
+
     private fun loadLatest() {
         ChatRuntime.io {
             runCatching { ChatRuntime.loadMessages(convId) }
                 .onSuccess { page ->
+                    val fetched = page.messages.reversed()
                     runOnKuikly {
-                        messages.diffUpdate(page.messages.reversed())
+                        // 服务端历史 + 本地待发送消息
+                        val pending = messages.filter { it.isPending() }
+                        messages.diffUpdate(fetched + pending)
                         hasMore = page.hasMore
                         error = ""
                         scrollToBottom()
                         markReadLatest()
                     }
+                    cacheMessages(fetched)
                 }
                 .onFailure { e ->
                     McLog.e("MC", "load messages failed: ${e.message}")

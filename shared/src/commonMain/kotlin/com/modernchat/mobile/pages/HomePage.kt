@@ -10,6 +10,7 @@ import com.modernchat.mobile.data.net.ApiException
 import com.modernchat.mobile.platform.formatTimestamp
 import com.modernchat.mobile.util.runOnKuikly
 import com.modernchat.mobile.runtime.ChatRuntime
+import com.modernchat.mobile.storage.ChatCache
 import com.modernchat.mobile.storage.Prefs
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.avatarText
@@ -35,6 +36,7 @@ import com.tencent.kuikly.core.views.Image
 import com.tencent.kuikly.core.views.Input
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -135,6 +137,7 @@ internal class HomePage : Pager() {
         super.pageDidAppear()
         if (ChatRuntime.loggedIn) {
             ChatRuntime.connect()
+            loadCachedConversations()
             refreshConversations()
             loadContacts()
             refreshMe()
@@ -438,13 +441,46 @@ internal class HomePage : Pager() {
                         conversations.diffUpdate(list)
                         rebuildDisplayed()
                     }
+                    runCatching {
+                        ChatCache.saveConversations(
+                            ApiClient.json.encodeToString(
+                                ListSerializer(ConversationDto.serializer()),
+                                list,
+                            ),
+                        )
+                    }
                 }
                 .onFailure { e ->
                     McLog.e("MC", "load conversations failed: ${e.message}")
                     if (e is ApiException && e.status == 401) {
                         runOnKuikly { sessionExpiredListener("登录已失效，请重新登录") }
+                    } else {
+                        runOnKuikly { if (conversations.isEmpty()) loadCachedConversations() }
                     }
                 }
+        }
+    }
+
+    /** 从 SQLite 读取会话快照，网络返回前先展示 */
+    private fun loadCachedConversations() {
+        if (conversations.isNotEmpty()) return
+        ChatRuntime.io {
+            val raw = runCatching { ChatCache.loadConversations() }.getOrDefault("")
+            if (raw.isBlank()) return@io
+            runCatching {
+                ApiClient.json.decodeFromString(
+                    ListSerializer(ConversationDto.serializer()),
+                    raw,
+                )
+            }.onSuccess { list ->
+                McLog.i("MC", "cache hit: ${list.size} conversations")
+                runOnKuikly {
+                    if (conversations.isEmpty()) {
+                        conversations.diffUpdate(list)
+                        rebuildDisplayed()
+                    }
+                }
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.modernchat.mobile
 
 import android.app.Application
+import com.modernchat.mobile.storage.ChatCache
 import com.modernchat.mobile.storage.Prefs
 
 class KRApplication : Application() {
@@ -9,6 +10,7 @@ class KRApplication : Application() {
         super.onCreate()
         instance = this
         Prefs.init(this)
+        ChatCache.init(this)
     }
 
     companion object {

@@ -14,6 +14,7 @@ import com.modernchat.mobile.data.model.SearchHitDto
 import com.modernchat.mobile.data.model.TypingFrame
 import com.modernchat.mobile.data.model.UploadDto
 import com.modernchat.mobile.data.model.UserDto
+import com.modernchat.mobile.storage.ChatCache
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.data.net.ChatSocket
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +87,7 @@ object ChatRuntime {
     fun logout() {
         io { ApiClient.logout(baseUrl) }
         clearSession()
+        runCatching { ChatCache.clear() }
     }
 
     private fun handleSessionExpired(reason: String) {

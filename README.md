@@ -10,6 +10,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | --- | --- |
 | 登录 / 退出 | `POST /api/auth/login`，Bearer JWT；token + 用户信息落 SharedPreferences，重启免登录；401 / `kicked` 自动回登录页 |
 | 主界面（微信式） | 底部四 Tab：**微信 / 通讯录 / 发现 / 我**，内容区绝对叠放切换；微信 Tab 标题与角标显示总未读，通讯录 Tab 角标显示待处理好友申请，Tab 带选中指示条 |
+| 本地缓存（SQLite） | 会话快照 + 每个会话最近 200 条消息落 SQLite（`modernchat_cache.db`）：冷启动先展示缓存再拉网络，断网仍可翻历史；退出登录清空。Android 用 `SQLiteOpenHelper`，H5 目前内存兜底 |
 | 会话列表 | `GET /api/conversations`，头像/昵称/最后消息预览/时间/未读数；WS 收到 `message`、`conv_change`、`read` 自动刷新 |
 | 通讯录 Tab | 顶栏本地搜索（按昵称/用户名/群名过滤）；新的朋友（待处理申请数）→ 好友申请页；群聊列表直接进群；好友列表（昵称/用户名），有单聊会话时直接进聊天 |
 | 发现 Tab | 朋友圈 / 扫一扫入口（后端暂无朋友圈接口，入口为占位提示） |
@@ -59,6 +60,7 @@ shared/src/commonMain/kotlin/com/modernchat/mobile/
 ├── runtime/ChatRuntime.kt       全局登录态 / 网络 / WS 单例
 ├── platform/Platform.kt         expect：时间戳、消息 id、时间格式化
 ├── storage/Prefs.kt             expect：键值存储（Android SharedPreferences）
+├── storage/ChatCache.kt         expect：会话/消息缓存（Android SQLite，H5 内存兜底）
 ├── ui/Theme.kt  ui/Widgets.kt   主题色、头像、按钮、顶栏等基础组件
 └── pages/
     ├── HomePage.kt              @Page("router") 会话列表
