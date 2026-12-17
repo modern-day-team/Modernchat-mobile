@@ -3,8 +3,15 @@ package com.modernchat.mobile.runtime
 import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.model.ChatFrame
 import com.modernchat.mobile.data.model.ConversationDto
+import com.modernchat.mobile.data.model.EditFrame
+import com.modernchat.mobile.data.model.FriendItemDto
+import com.modernchat.mobile.data.model.FriendRequestDto
 import com.modernchat.mobile.data.model.MessagePage
+import com.modernchat.mobile.data.model.ReactionFrame
 import com.modernchat.mobile.data.model.ReadFrame
+import com.modernchat.mobile.data.model.RecallFrame
+import com.modernchat.mobile.data.model.TypingFrame
+import com.modernchat.mobile.data.model.UploadDto
 import com.modernchat.mobile.data.model.UserDto
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.data.net.ChatSocket
@@ -74,6 +81,12 @@ object ChatRuntime {
         me = null
     }
 
+    /** 调用服务端 logout（免鉴权）后清本地登录态 */
+    fun logout() {
+        io { ApiClient.logout(baseUrl) }
+        clearSession()
+    }
+
     private fun handleSessionExpired(reason: String) {
         // 这里跑在 WS 线程上，页面订阅者内部自行切回 Kuikly 线程
         clearSession()
@@ -85,6 +98,17 @@ object ChatRuntime {
     suspend fun loadConversations(): List<ConversationDto> {
         return ApiClient.conversations(baseUrl, token)
     }
+
+    suspend fun updateConversationPrefs(
+        convId: Long,
+        pinned: Boolean? = null,
+        muted: Boolean? = null,
+        archived: Boolean? = null,
+    ) = ApiClient.updateConversationPrefs(baseUrl, token, convId, pinned, muted, archived)
+
+    suspend fun deleteConversation(convId: Long) = ApiClient.deleteConversation(baseUrl, token, convId)
+
+    suspend fun loadMembers(convId: Long) = ApiClient.members(baseUrl, token, convId)
 
     suspend fun loadMessages(convId: Long, beforeId: Long? = null): MessagePage {
         return ApiClient.messages(
@@ -103,14 +127,69 @@ object ChatRuntime {
 
     // ---- WS ----
 
-    fun sendChat(convId: Long, content: String, clientMsgId: String): Boolean {
+    fun sendChat(
+        convId: Long,
+        content: String,
+        clientMsgId: String,
+        msgType: String = "text",
+        replyToId: Long? = null,
+        mentions: List<Long>? = null,
+    ): Boolean {
         val frame = ApiClient.json.encodeToString(
             ChatFrame.serializer(),
-            ChatFrame(convId = convId, clientMsgId = clientMsgId, content = content),
+            ChatFrame(
+                convId = convId,
+                clientMsgId = clientMsgId,
+                content = content,
+                msgType = msgType,
+                replyToId = replyToId,
+                mentions = mentions,
+            ),
         )
         if (!socket.send(frame)) return false
         // 本地先记录已读位置，服务端广播的 read 帧会再校正一次
         return true
+    }
+
+    fun sendRecall(messageId: Long) {
+        socket.send(ApiClient.json.encodeToString(RecallFrame.serializer(), RecallFrame(messageId = messageId)))
+    }
+
+    fun sendEdit(messageId: Long, content: String) {
+        socket.send(ApiClient.json.encodeToString(EditFrame.serializer(), EditFrame(messageId = messageId, content = content)))
+    }
+
+    fun sendReaction(messageId: Long, emoji: String, set: Boolean) {
+        socket.send(
+            ApiClient.json.encodeToString(
+                ReactionFrame.serializer(),
+                ReactionFrame(messageId = messageId, emoji = emoji, action = if (set) "set" else "remove"),
+            ),
+        )
+    }
+
+    fun sendTyping(convId: Long) {
+        socket.send(ApiClient.json.encodeToString(TypingFrame.serializer(), TypingFrame(convId = convId)))
+    }
+
+    // ---- 好友 ----
+
+    suspend fun loadFriends(): List<FriendItemDto> = ApiClient.friends(baseUrl, token)
+
+    suspend fun loadFriendRequests(): List<FriendRequestDto> = ApiClient.friendRequests(baseUrl, token)
+
+    suspend fun applyFriend(toUsername: String) = ApiClient.applyFriend(baseUrl, token, toUsername)
+
+    suspend fun handleFriend(requestId: Long, accept: Boolean) =
+        ApiClient.handleFriend(baseUrl, token, requestId, accept)
+
+    suspend fun searchUsers(kw: String): List<UserDto> = ApiClient.searchUsers(baseUrl, token, kw)
+
+    // ---- 媒体 ----
+
+    /** 上传图片，返回本站存储 URL（App 显示时拼上 baseUrl）。 */
+    suspend fun uploadImage(bytes: ByteArray, fileName: String, mime: String): UploadDto {
+        return ApiClient.upload(baseUrl, token, "image", bytes, fileName, mime)
     }
 
     fun sendRead(convId: Long, upToId: Long) {

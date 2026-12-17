@@ -1,6 +1,7 @@
 package com.modernchat.mobile.ui
 
 import com.tencent.kuikly.core.base.Color
+import com.tencent.kuikly.core.base.Direction
 import com.tencent.kuikly.core.base.ViewContainer
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.views.Text
@@ -19,26 +20,35 @@ fun ViewContainer<*, *>.mcAvatar(color: Color, name: String, size: Float) {
         Text {
             attr {
                 text(avatarText(name))
-                fontSize(size / 2.8f)
+                fontSize(size / 2.7f)
+                fontWeightMedium()
                 color(Color.WHITE)
             }
         }
     }
 }
 
-/** 主按钮 */
+/** 主按钮：品牌渐变 + 投影，disabled 时置灰 */
 fun ViewContainer<*, *>.mcPrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     View {
         attr {
-            height(44f)
+            height(48f)
+            // 圆角对齐令牌 md=10（按钮）
             borderRadius(10f)
-            backgroundColor(if (enabled) McColor.primary else McColor.divider)
+            if (enabled) {
+                backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                boxShadow(McColor.shadowButton)
+            } else {
+                backgroundColor(McColor.divider)
+            }
             allCenter()
         }
         Text {
             attr {
                 text(text)
                 fontSize(15f)
+                fontWeightMedium()
+                letterSpacing(0.5f)
                 color(if (enabled) Color.WHITE else McColor.textSub)
             }
         }
@@ -51,29 +61,35 @@ fun ViewContainer<*, *>.mcPrimaryButton(text: String, enabled: Boolean = true, o
     }
 }
 
-/** 顶部导航条；backText 非空时显示返回 */
+/** 顶部导航条；showBack 为 true 时左侧显示返回箭头；支持两个右侧操作按钮 */
 fun ViewContainer<*, *>.mcTopBar(
     title: String,
-    backText: String = "",
+    showBack: Boolean = false,
     onBack: () -> Unit = {},
     rightText: String = "",
     onRight: (() -> Unit)? = null,
+    rightText2: String = "",
+    onRight2: (() -> Unit)? = null,
 ) {
     View {
         attr {
-            height(52f)
+            height(56f)
             backgroundColor(McColor.card)
             flexDirectionRow()
             alignItemsCenter()
-            padding(12f)
+            paddingLeft(8f)
+            paddingRight(16f)
+            boxShadow(McColor.shadowTopBar)
         }
-        if (backText.isNotEmpty()) {
+        if (showBack) {
             Text {
                 attr {
-                    text(backText)
-                    fontSize(15f)
-                    color(McColor.primary)
-                    marginRight(8f)
+                    text("←")
+                    fontSize(22f)
+                    fontWeightMedium()
+                    color(McColor.text)
+                    marginLeft(4f)
+                    marginRight(6f)
                 }
                 event {
                     click { onBack() }
@@ -84,8 +100,22 @@ fun ViewContainer<*, *>.mcTopBar(
             attr {
                 text(title)
                 fontSize(17f)
+                fontWeightMedium()
                 color(McColor.text)
                 flex(1f)
+            }
+        }
+        if (onRight2 != null) {
+            Text {
+                attr {
+                    text(rightText2)
+                    fontSize(14f)
+                    color(McColor.textSub)
+                    marginLeft(16f)
+                }
+                event {
+                    click { onRight2() }
+                }
             }
         }
         if (onRight != null) {
@@ -98,6 +128,29 @@ fun ViewContainer<*, *>.mcTopBar(
                 event {
                     click { onRight() }
                 }
+            }
+        }
+    }
+}
+
+/** 未读数胶囊徽章（单/多位数自适应宽度，99+ 截断） */
+fun ViewContainer<*, *>.mcBadge(count: Int, marginTop: Float = 6f) {
+    View {
+        attr {
+            height(18f)
+            minWidth(18f)
+            borderRadius(9f)
+            backgroundColor(McColor.danger)
+            paddingLeft(5f)
+            paddingRight(5f)
+            allCenter()
+            marginTop(marginTop)
+        }
+        Text {
+            attr {
+                text(if (count > 99) "99+" else "$count")
+                fontSize(10f)
+                color(Color.WHITE)
             }
         }
     }

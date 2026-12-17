@@ -1,16 +1,32 @@
 // ModernChat 移动端联调用的最小后端模拟器。
-// 契约口径：docs/backend/后端需求规格.md §3（REST 前缀 /api，WS /ws?token=，错误 {"error":"..."}）。
+// 契约口径：docs/backend/API文档.md（REST 前缀 /api，WS /ws?token=，错误 {"error":"..."}）。
 // 仅用于本地联调，不实现鉴权校验、限流、持久化。
+// 已对齐：read-cursor 规范端点、好友接口、媒体上传（示例图）、实体字段（mentionUnread/muteAll/announcement 等）。
 
 import http from 'node:http'
+import fs from 'node:fs'
+import pathModule from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 
+const __dirname = pathModule.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 8080)
 const TOKEN = 'mock-token'
 
 const me = { id: 7, username: 'alice', nickname: '小明', avatarColor: '#0052D9', avatar: '', avatarThumb: '', role: 'user' }
 const peerBob = { id: 8, username: 'bob', nickname: '小红', avatarColor: '#FF7A45', avatar: '', avatarThumb: '' }
-const peers = { 8: peerBob }
+const peerCarol = { id: 9, username: 'carol', nickname: '小刚', avatarColor: '#36B37E', avatar: '', avatarThumb: '' }
+const peerDave = { id: 10, username: 'dave', nickname: '小蓝', avatarColor: '#7048E8', avatar: '', avatarThumb: '' }
+const users = { 8: peerBob, 9: peerCarol, 10: peerDave }
+
+// ---- 好友（文档 §4：friends/apply/handle/requests/search）----
+let friendRequestSeq = 1
+let friendRequests = [      // 待处理申请：小刚请求加我
+  { id: 1, from: peerCarol, status: 0, createdAt: new Date().toISOString() },
+]
+let friends = [             // 已通过好友：小红
+  { id: 8, friend: peerBob, status: 1, createdAt: new Date().toISOString() },
+]
 
 let messageSeq = 1000
 const conversations = [
@@ -18,11 +34,13 @@ const conversations = [
     id: 1, type: 1, name: null, avatar: '', peer: peerBob, ownerId: null, memberCount: 2,
     lastMessageId: 0, lastMessageAt: null, lastMessagePreview: '', lastMessageType: 'text',
     lastReadMessageId: 0, unreadCount: 0, pinned: false, muted: false, archived: false,
+    muteAll: false, mentionUnread: 0, announcement: '', announcementAt: null, announcementBy: null,
   },
   {
     id: 2, type: 2, name: 'ModernChat 项目组', avatar: '', peer: null, ownerId: 7, memberCount: 5,
     lastMessageId: 0, lastMessageAt: null, lastMessagePreview: '', lastMessageType: 'text',
     lastReadMessageId: 0, unreadCount: 0, pinned: false, muted: false, archived: false,
+    muteAll: false, mentionUnread: 0, announcement: '进度同步：本周五联调完成', announcementAt: new Date().toISOString(), announcementBy: 7,
   },
 ]
 
@@ -53,7 +71,7 @@ function refreshConversation(convId, msg) {
   if (!conv) return
   conv.lastMessageId = msg.id
   conv.lastMessageAt = msg.createdAt
-  conv.lastMessagePreview = msg.content
+  conv.lastMessagePreview = msg.msgType === 'image' ? msg.content : msg.content
   conv.lastMessageType = msg.msgType
   if (msg.senderId !== me.id) conv.unreadCount += 1
 }
@@ -81,6 +99,15 @@ function readBody(req) {
   })
 }
 
+/** 媒体上传：mock 不解析 multipart，只要带了 file 体就返回示例图 URL */
+function readRawBody(req) {
+  return new Promise((resolve) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+  })
+}
+
 function authed(req) {
   return (req.headers.authorization || '') === `Bearer ${TOKEN}`
 }
@@ -90,8 +117,19 @@ const server = http.createServer(async (req, res) => {
   const path = url.pathname
   console.log(`[mock] ${req.method} ${path}${url.search} auth=${req.headers.authorization ? 'yes' : 'no'}`)
 
+  // 示例图片（App 的 Glide 加载不带 Bearer，本地联调放行）
+  if (path === '/uploads/mock/sample.png') {
+    const png = fs.readFileSync(pathModule.join(__dirname, 'assets', 'sample.png'))
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length })
+    return res.end(png)
+  }
+
   if (path === '/api/version') {
-    return sendJson(res, 200, { version: 'mock-0.1.0', commit: 'mock', buildTime: new Date().toISOString() })
+    return sendJson(res, 200, { version: 'mock-0.2.0', commit: 'mock', buildTime: new Date().toISOString() })
+  }
+
+  if (path === '/api/site') {
+    return sendJson(res, 200, { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maxMessageLength: 2000, recallMinutes: 2 })
   }
 
   if (path === '/api/auth/login' && req.method === 'POST') {
@@ -111,6 +149,53 @@ const server = http.createServer(async (req, res) => {
 
   if (path === '/api/me' && req.method === 'GET') {
     return sendJson(res, 200, me)
+  }
+
+  // ---- 好友（文档 §4）----
+  if (path === '/api/friends' && req.method === 'GET') {
+    return sendJson(res, 200, friends)
+  }
+
+  if (path === '/api/friends/requests' && req.method === 'GET') {
+    return sendJson(res, 200, friendRequests)
+  }
+
+  if (path === '/api/friends/apply' && req.method === 'POST') {
+    const body = await readBody(req)
+    const peer = Object.values(users).find((u) => u.username === body.toUsername)
+    if (!peer) return sendJson(res, 404, { error: '用户不存在' })
+    if (peer.username === me.username) return sendJson(res, 422, { error: '不能添加自己为好友' })
+    if (friends.some((f) => f.friend.id === peer.id)) return sendJson(res, 409, { error: '对方已是好友或申请中' })
+    friendRequests.push({ id: friendRequestSeq++, from: peer, status: 0, createdAt: new Date().toISOString() })
+    return sendJson(res, 200, { ok: true })
+  }
+
+  if (path === '/api/friends/handle' && req.method === 'POST') {
+    const body = await readBody(req)
+    const idx = friendRequests.findIndex((r) => r.id === body.requestId)
+    if (idx < 0) return sendJson(res, 404, { error: '申请不存在' })
+    const req2 = friendRequests[idx]
+    if (body.accept) {
+      friends.push({ id: req2.from.id, friend: req2.from, status: 1, createdAt: new Date().toISOString() })
+    }
+    friendRequests.splice(idx, 1)
+    return sendJson(res, 200, { ok: true })
+  }
+
+  if (path === '/api/users/search' && req.method === 'GET') {
+    const kw = (url.searchParams.get('kw') || '').trim()
+    if (!kw) return sendJson(res, 400, { error: '请输入关键词' })
+    const hits = Object.values(users).filter((u) => u.username.includes(kw) || u.nickname.includes(kw))
+    return sendJson(res, 200, hits.map(({ email, ...rest }) => rest))
+  }
+
+  // ---- 媒体上传（文档 §6）----
+  if (path === '/api/upload' && req.method === 'POST') {
+    const kind = url.searchParams.get('kind') || 'file'
+    const raw = await readRawBody(req)
+    if (raw.length === 0) return sendJson(res, 400, { error: '文件为空' })
+    // mock：一律返回示例图地址
+    return sendJson(res, 200, { kind, size: raw.length, url: '/uploads/mock/sample.png' })
   }
 
   if (path === '/api/conversations' && req.method === 'GET') {
@@ -133,6 +218,42 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { messages: page, hasMore: all.length > limit })
   }
 
+  // 会话个人设置（文档 §5.1 PATCH prefs）
+  const prefsMatch = path.match(/^\/api\/conversations\/(\d+)\/prefs$/)
+  if (prefsMatch && req.method === 'PATCH') {
+    const body = await readBody(req)
+    const conv = conversations.find((c) => c.id === Number(prefsMatch[1]))
+    if (conv) {
+      if (typeof body.pinned === 'boolean') conv.pinned = body.pinned
+      if (typeof body.muted === 'boolean') conv.muted = body.muted
+      if (typeof body.archived === 'boolean') conv.archived = body.archived
+    }
+    return sendJson(res, 200, { ok: true, pinned: conv?.pinned, muted: conv?.muted, archived: conv?.archived })
+  }
+
+  // 删除会话（仅从自己列表移除）
+  const delConvMatch = path.match(/^\/api\/conversations\/(\d+)$/)
+  if (delConvMatch && req.method === 'DELETE') {
+    const idx = conversations.findIndex((c) => c.id === Number(delConvMatch[1]))
+    if (idx >= 0) conversations.splice(idx, 1)
+    return sendJson(res, 200, { ok: true })
+  }
+
+  // 规范端点 PUT /read-cursor（文档 §5.1）
+  const cursorMatch = path.match(/^\/api\/conversations\/(\d+)\/read-cursor$/)
+  if (cursorMatch && req.method === 'PUT') {
+    const convId = Number(cursorMatch[1])
+    const body = await readBody(req)
+    const conv = conversations.find((c) => c.id === convId)
+    if (conv) {
+      if (body.upToId > conv.lastReadMessageId) conv.lastReadMessageId = body.upToId
+      conv.unreadCount = 0
+      conv.mentionUnread = 0
+    }
+    return sendJson(res, 200, { ok: true })
+  }
+
+  // 旧动作端点，保留兼容（文档：deprecated）
   const readMatch = path.match(/^\/api\/conversations\/(\d+)\/read$/)
   if (readMatch && req.method === 'POST') {
     const convId = Number(readMatch[1])
@@ -172,25 +293,30 @@ wss.on('connection', (socket, req) => {
 
     if (frame.type === 'read') {
       const conv = conversations.find((c) => c.id === Number(frame.convId))
-      if (conv) conv.unreadCount = 0
+      if (conv) {
+        conv.unreadCount = 0
+        conv.mentionUnread = 0
+      }
       return
     }
 
     if (frame.type === 'chat') {
       const convId = Number(frame.convId)
+      const msgType = frame.msgType || 'text'
       const base = {
         type: 'message',
         id: ++messageSeq,
         convId,
         from: { id: me.id, nickname: me.nickname },
         content: frame.content,
-        msgType: frame.msgType || 'text',
+        msgType,
         clientMsgId: frame.clientMsgId || '',
+        replyTo: null,
         createdAt: new Date().toISOString(),
       }
       const msg = {
         id: base.id, conversationId: convId, senderId: me.id,
-        clientMsgId: base.clientMsgId, msgType: base.msgType, content: base.content,
+        clientMsgId: base.clientMsgId, msgType, content: base.content,
         isRecalled: false, recalledAt: null, editedAt: null, replyToId: null, replyTo: null,
         mentions: [], forwarded: false, reactions: [], adminDeletedAt: null, createdAt: base.createdAt,
       }
@@ -198,28 +324,31 @@ wss.on('connection', (socket, req) => {
       refreshConversation(convId, msg)
       broadcast(base)
 
-      // 模拟对方回一条，便于验证被动接收
-      setTimeout(() => {
-        const reply = {
-          type: 'message',
-          id: ++messageSeq,
-          convId,
-          from: { id: 8, nickname: peerBob.nickname },
-          content: `收到：${frame.content}`,
-          msgType: 'text',
-          clientMsgId: `auto-${messageSeq}`,
-          createdAt: new Date().toISOString(),
-        }
-        const replyMsg = {
-          id: reply.id, conversationId: convId, senderId: 8,
-          clientMsgId: reply.clientMsgId, msgType: 'text', content: reply.content,
-          isRecalled: false, recalledAt: null, editedAt: null, replyToId: null, replyTo: null,
-          mentions: [], forwarded: false, reactions: [], adminDeletedAt: null, createdAt: reply.createdAt,
-        }
-        ;(messages[convId] ||= []).push(replyMsg)
-        refreshConversation(convId, replyMsg)
-        broadcast(reply)
-      }, 800)
+      // 模拟对方回一条，便于验证被动接收（图片消息不自动回，避免刷屏）
+      if (msgType === 'text') {
+        setTimeout(() => {
+          const reply = {
+            type: 'message',
+            id: ++messageSeq,
+            convId,
+            from: { id: 8, nickname: peerBob.nickname },
+            content: `收到：${frame.content}`,
+            msgType: 'text',
+            clientMsgId: `auto-${messageSeq}`,
+            replyTo: null,
+            createdAt: new Date().toISOString(),
+          }
+          const replyMsg = {
+            id: reply.id, conversationId: convId, senderId: 8,
+            clientMsgId: reply.clientMsgId, msgType: 'text', content: reply.content,
+            isRecalled: false, recalledAt: null, editedAt: null, replyToId: null, replyTo: null,
+            mentions: [], forwarded: false, reactions: [], adminDeletedAt: null, createdAt: reply.createdAt,
+          }
+          ;(messages[convId] ||= []).push(replyMsg)
+          refreshConversation(convId, replyMsg)
+          broadcast(reply)
+        }, 800)
+      }
     }
   })
 })

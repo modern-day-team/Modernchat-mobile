@@ -9,8 +9,10 @@ import com.modernchat.mobile.runtime.ChatRuntime
 import com.modernchat.mobile.storage.Prefs
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.mcPrimaryButton
-import com.modernchat.mobile.ui.mcTopBar
+import com.modernchat.mobile.ui.primaryGradient
 import com.tencent.kuikly.core.annotations.Page
+import com.tencent.kuikly.core.base.Color
+import com.tencent.kuikly.core.base.Direction
 import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
 import com.modernchat.mobile.util.McLog
@@ -49,31 +51,85 @@ internal class LoginPage : Pager() {
                 flexDirectionColumn()
             }
 
-            mcTopBar(title = "登录 ModernChat")
-
             View {
                 attr {
                     flex(1f)
                     justifyContentCenter()
-                    padding(20f)
+                    padding(24f)
                 }
+
+                // 品牌区：渐变 Logo + 应用名 + 标语
                 View {
                     attr {
-                        backgroundColor(McColor.card)
-                        borderRadius(16f)
-                        padding(20f)
+                        flexDirectionColumn()
+                        alignItemsCenter()
+                        marginBottom(32f)
+                    }
+                    View {
+                        attr {
+                            width(72f)
+                            height(72f)
+                            borderRadius(20f)
+                            backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                            boxShadow(McColor.shadowButton)
+                            allCenter()
+                        }
+                        Text {
+                            attr {
+                                text("M")
+                                fontSize(34f)
+                                fontWeightBold()
+                                color(Color.WHITE)
+                            }
+                        }
                     }
                     Text {
                         attr {
-                            text("登录 ModernChat")
-                            fontSize(18f)
+                            text("ModernChat")
+                            fontSize(24f)
+                            fontWeightBold()
                             color(McColor.text)
-                            marginBottom(16f)
+                            marginTop(16f)
+                        }
+                    }
+                    Text {
+                        attr {
+                            text("随时随地，连接团队消息")
+                            fontSize(13f)
+                            color(McColor.textSub)
+                            marginTop(6f)
+                        }
+                    }
+                }
+
+                // 登录卡片
+                View {
+                    attr {
+                        backgroundColor(McColor.card)
+                        borderRadius(20f)
+                        boxShadow(McColor.shadowCard)
+                        padding(24f)
+                    }
+                    Text {
+                        attr {
+                            text("欢迎回来")
+                            fontSize(18f)
+                            fontWeightBold()
+                            color(McColor.text)
+                        }
+                    }
+                    Text {
+                        attr {
+                            text("登录你的账号以继续")
+                            fontSize(12f)
+                            color(McColor.textSub)
+                            marginTop(4f)
+                            marginBottom(20f)
                         }
                     }
                     loginInput("服务器地址，默认 ${AppConfig.DEFAULT_BASE_URL}") { ctx.updateServer(it) }
                     loginInput("账号") { ctx.username = it }
-                    loginInput("密码") { ctx.password = it }
+                    loginInput("密码", isPassword = true) { ctx.password = it }
 
                     // 错误提示：靠 attr 绑定空/非空来显隐，避免 body 级别的条件分支
                     Text {
@@ -93,10 +149,10 @@ internal class LoginPage : Pager() {
                     )
                     Text {
                         attr {
-                            text("当前服务器：${ctx.baseUrl}")
+                            text("服务器 · ${ctx.baseUrl}")
                             fontSize(11f)
-                            color(McColor.textSub)
-                            marginTop(10f)
+                            color(McColor.textHint)
+                            marginTop(12f)
                         }
                     }
                 }
@@ -152,17 +208,18 @@ internal class LoginPage : Pager() {
     }
 }
 
-private fun ViewContainer<*, *>.loginInput(placeholder: String, onChanged: (String) -> Unit) {
+private fun ViewContainer<*, *>.loginInput(placeholder: String, isPassword: Boolean = false, onChanged: (String) -> Unit) {
     Input {
         attr {
-            height(44f)
+            height(46f)
             fontSize(15f)
             color(McColor.text)
-            placeholderColor(McColor.textSub)
-            backgroundColor(McColor.background)
-            borderRadius(8f)
-            marginBottom(10f)
+            placeholderColor(McColor.textHint)
+            backgroundColor(McColor.textField)
+            borderRadius(10f)
+            marginBottom(12f)
             this.placeholder(placeholder)
+            if (isPassword) keyboardTypePassword()
         }
         event {
             textDidChange { onChanged(it.text) }

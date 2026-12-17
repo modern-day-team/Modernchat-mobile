@@ -10,6 +10,9 @@ object AppConfig {
     /** 模拟器访问宿主机后端；真机联调请在登录页改成局域网 IP */
     const val DEFAULT_BASE_URL = "http://10.0.2.2:8080"
 
+    /** 客户端标识（客户端接入指南 §3），随请求头发送 */
+    const val CLIENT_VERSION = "1.0.0"
+
     const val PREF_TOKEN = "mc_token"
     const val PREF_BASE_URL = "mc_base_url"
     const val PREF_USER = "mc_user_json"

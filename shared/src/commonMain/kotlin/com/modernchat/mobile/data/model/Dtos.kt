@@ -50,6 +50,13 @@ data class ConversationDto(
     val pinned: Boolean = false,
     val muted: Boolean = false,
     val archived: Boolean = false,
+    val muteAll: Boolean = false,
+    /** 真实后端是布尔（@ 未读标记），不是计数 */
+    val mentionUnread: Boolean = false,
+    val announcement: String = "",
+    val announcementAt: String? = null,
+    /** 真实后端是字符串（发布者名或空串），不固定数值 */
+    val announcementBy: String? = null,
 ) {
     /** 单聊取对方昵称，群聊取群名 */
     fun displayName(): String {
@@ -84,12 +91,39 @@ data class MessageDto(
     val msgType: String = "text",
     val content: String = "",
     val isRecalled: Boolean = false,
+    val recalledAt: String? = null,
+    val editedAt: String? = null,
     val replyToId: Long? = null,
+    val replyTo: ReplyToDto? = null,
+    val mentions: List<Long> = emptyList(),
+    val forwarded: Boolean = false,
+    val reactions: List<ReactionViewDto> = emptyList(),
+    val deliveredAt: String? = null,
+    val adminDeletedAt: String? = null,
     @SerialName("createdAt") val createdAt: String = "",
 ) {
     /** 本地乐观消息：还没有服务端 id */
     fun isPending(): Boolean = id <= 0L
 }
+
+/** 消息内联回复摘要（对齐 proto.ts ReplyBrief） */
+@Serializable
+data class ReplyToDto(
+    val id: Long = 0,
+    val senderId: Long = 0,
+    val senderNickname: String = "",
+    val msgType: String = "text",
+    val content: String = "",
+    val isRecalled: Boolean = false,
+)
+
+/** 单条消息上某个表情的聚合（对齐 proto.ts ReactionView） */
+@Serializable
+data class ReactionViewDto(
+    val emoji: String = "",
+    val count: Int = 0,
+    val mine: Boolean = false,
+)
 
 @Serializable
 data class MessagePage(
@@ -107,6 +141,62 @@ data class SimpleOk(
     val ok: Boolean = true,
 )
 
+/** POST /api/upload 响应 */
+@Serializable
+data class UploadDto(
+    val kind: String = "image",
+    val size: Long = 0,
+    val url: String = "",
+)
+
+/** 已通过的好友（文档 §13 FriendItem） */
+@Serializable
+data class FriendItemDto(
+    val id: Long = 0,
+    val friend: UserDto = UserDto(id = 0),
+    val status: Int = 1,
+    val createdAt: String = "",
+)
+
+/** 待处理的好友申请 */
+@Serializable
+data class FriendRequestDto(
+    val id: Long = 0,
+    val from: UserDto = UserDto(id = 0),
+    val status: Int = 0,
+    val createdAt: String = "",
+)
+
+/** 好友申请请求体（Ktor+kotlinx 不支持序列化 Map<String, Any>，必须用具体 DTO） */
+@Serializable
+data class ApplyFriendRequest(
+    val toUsername: String,
+)
+
+@Serializable
+data class HandleFriendRequest(
+    val requestId: Long,
+    val accept: Boolean,
+)
+
+/** 会话个人设置（null 字段不序列化，只传要改的项） */
+@Serializable
+data class ConversationPrefsRequest(
+    val pinned: Boolean? = null,
+    val muted: Boolean? = null,
+    val archived: Boolean? = null,
+)
+
+/** 群成员（文档 §5.2） */
+@Serializable
+data class ConversationMemberDto(
+    val userId: Long = 0,
+    val role: String = "member",
+    val mutedUntil: String? = null,
+    val joinedAt: String = "",
+    val user: UserDto = UserDto(id = 0),
+)
+
 /** WS 下行 message 帧（字段名与 MessageDto 不同：convId / from） */
 @Serializable
 data class WsFrom(
@@ -122,6 +212,7 @@ data class WsMessageFrame(
     val content: String = "",
     val msgType: String = "text",
     val clientMsgId: String = "",
+    val replyTo: ReplyToDto? = null,
     val createdAt: String = "",
 )
 
@@ -134,6 +225,38 @@ data class ChatFrame(
     val content: String,
     val msgType: String = "text",
     val replyToId: Long? = null,
+    val mentions: List<Long>? = null,
+)
+
+/** WS 上行 recall 帧 */
+@Serializable
+data class RecallFrame(
+    val type: String = "recall",
+    val messageId: Long,
+)
+
+/** WS 上行 edit 帧 */
+@Serializable
+data class EditFrame(
+    val type: String = "edit",
+    val messageId: Long,
+    val content: String,
+)
+
+/** WS 上行 reaction 帧 */
+@Serializable
+data class ReactionFrame(
+    val type: String = "reaction",
+    val messageId: Long,
+    val emoji: String,
+    val action: String,
+)
+
+/** WS 上行 typing 帧 */
+@Serializable
+data class TypingFrame(
+    val type: String = "typing",
+    val convId: Long,
 )
 
 @Serializable

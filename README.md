@@ -11,10 +11,16 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 登录 / 退出 | `POST /api/auth/login`，Bearer JWT；token + 用户信息落 SharedPreferences，重启免登录；401 / `kicked` 自动回登录页 |
 | 会话列表 | `GET /api/conversations`，头像/昵称/最后消息预览/时间/未读数；WS 收到 `message`、`conv_change`、`read` 自动刷新 |
 | 聊天页 | `GET /api/conversations/:id/messages` 拉最新一页并支持 `beforeId` 加载更早；文本消息经 WS `chat` 帧发送（`clientMsgId` 幂等 + 乐观消息对账 + 失败标记）；收到 `message` 实时追加 |
-| 已读上报 | WS `read` 帧 + `POST /api/conversations/:id/read` |
+| 图片消息 | 输入栏 🖼 按钮 → **原生相册选图**（Kuikly 原生模块桥：选图 + 压缩 1600px + 上传在宿主完成）→ WS `chat` 帧 `msgType=image` → 气泡 `Image` 渲染（附件带 Bearer 加载） |
+| 语音消息 | 输入栏 🎤 按钮 → MediaRecorder 录制（m4a）→ `POST /api/upload?kind=audio` → WS `msgType=audio`；点击语音气泡用 MediaPlayer 播放（附件带 Bearer 先下载缓存） |
+| 视频/文件 | 点击消息 → 原生模块带 Bearer 下载到缓存 → FileProvider + 系统播放器/查看器打开 |
+| 消息交互 | 长按消息弹操作层：**表情回应**（👍❤️😂😮😢🎉，WS `reaction`）、**撤回**（WS `recall`，2 分钟时限由服务端校验）、**编辑**（WS `edit`，5 分钟内，显示「已编辑」）、**引用回复**（`chat` 帧带 `replyToId`，气泡内渲染引用摘要）；`typing` 帧节流上报、撤回/编辑/reaction 帧实时局部更新 |
+| 会话管理 | 长按会话：置顶 / 免打扰 / 归档（主列表过滤 + 归档入口切换）/ 删除会话；置顶排序、📌/🔕 标记、乐观更新 |
+| 群功能 | 群公告折叠条（点击展开）、群成员列表弹层、**@提醒**（输入栏 @ 按钮选人 → `chat` 帧带 `mentions`） |
+| 已读上报 | WS `read` 帧 + **`PUT /api/conversations/:id/read-cursor`**（文档规范端点，POST /read 已废弃） |
 | WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 停止重连并清登录态 |
 
-未做（后续迭代）：图片/语音等媒体消息与上传、群管理、通讯录、消息搜索、二维码登录（扫码确认端）、2FA、消息撤回/编辑/表情回应、iOS / H5 / 鸿蒙宿主。
+未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、消息搜索、转发、二维码登录（扫码确认端）、2FA 开启流程、头像上传、iOS / H5 / 鸿蒙宿主。
 
 ## 技术栈与版本
 
@@ -71,13 +77,19 @@ tools/mock-server/               本地联调用最小后端（Node + ws）
 
 ## 本地联调
 
-后端没起来时可用自带的模拟后端（实现了登录、会话、消息分页、WS 收发与自动回复）：
+后端没起来时可用自带的模拟后端（实现了登录、会话、消息分页、WS 收发、自动回复、好友接口与媒体上传）：
 
 ```powershell
 cd tools\mock-server
 npm install
 npm start                 # 监听 0.0.0.0:8080，token=mock-token
 ```
+
+mock 接口与 `docs/backend/API文档.md` 对齐：已读走规范端点 `PUT /:id/read-cursor`；`POST /api/upload`（任意图片字节都返回示例图 `/uploads/mock/sample.png`，本地免鉴权）；好友 `friends/apply/handle/requests` + `users/search`。
+
+### 连真实部署后端
+
+登录页把服务器地址改为 `https://newchat.modern-chat.top` 即可（已实测：登录/会话/消息/WS 收发/图片 Bearer 加载全链路通过）。真实后端与 mock 的字段差异已适配：`mentionUnread` 为布尔、`announcementBy` 为字符串、消息含 `video/image/file` 等类型（非 text/image 先占位展示）。
 
 App 默认服务器地址 `http://10.0.2.2:8080`（模拟器访问宿主机的标准地址），登录页可改成局域网 IP 联调真机。
 若宿主机地址不可达，可用端口反向映射并填 `http://127.0.0.1:8080`：

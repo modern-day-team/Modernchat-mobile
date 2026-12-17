@@ -12,16 +12,19 @@ import com.modernchat.mobile.storage.Prefs
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.colorFromHex
 import com.modernchat.mobile.ui.mcAvatar
+import com.modernchat.mobile.ui.mcBadge
 import com.modernchat.mobile.ui.mcTopBar
 import com.tencent.kuikly.core.annotations.Page
 import com.tencent.kuikly.core.base.Color
 import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
 import com.tencent.kuikly.core.directives.vfor
+import com.tencent.kuikly.core.layout.FlexPositionType
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
 import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
 import com.tencent.kuikly.core.pager.Pager
+import com.tencent.kuikly.core.reactive.handler.observable
 import com.tencent.kuikly.core.reactive.handler.observableList
 import com.tencent.kuikly.core.timer.setTimeout
 import com.tencent.kuikly.core.views.List
@@ -38,6 +41,25 @@ import kotlinx.serialization.json.jsonPrimitive
 internal class HomePage : Pager() {
 
     internal val conversations by observableList<ConversationDto>()
+    /** 排序 + 归档过滤后的展示列表（vfor 需要 ObservableList） */
+    private val displayed by observableList<ConversationDto>()
+
+    internal var actionTarget by observable<ConversationDto?>(null)
+    internal var showArchived by observable(false)
+    internal var error by observable("")
+
+    internal fun rebuildDisplayed() {
+        displayed.diffUpdate(
+            conversations
+                .filter { it.archived == showArchived }
+                .sortedWith(
+                    compareByDescending<ConversationDto> { it.pinned }
+                        .thenByDescending { it.lastMessageAt ?: "" },
+                ),
+        )
+    }
+
+    internal fun archivedCount(): Int = conversations.count { it.archived }
 
     private val frameListener: (JsonObject) -> Unit = { frame ->
         when (frame["type"]?.jsonPrimitive?.content) {
@@ -50,6 +72,7 @@ internal class HomePage : Pager() {
         runOnKuikly {
             ChatRuntime.clearSession()
             conversations.clear()
+            rebuildDisplayed()
             openLogin()
         }
     }
@@ -91,14 +114,121 @@ internal class HomePage : Pager() {
                 flexDirectionColumn()
             }
 
-            mcTopBar(title = "ModernChat", rightText = "退出", onRight = { ctx.doLogout() })
+            mcTopBar(
+                title = "ModernChat",
+                rightText = "通讯录",
+                onRight = { ctx.openFriends() },
+                rightText2 = "退出",
+                onRight2 = { ctx.doLogout() },
+            )
+
+            // 错误提示条
+            View {
+                attr {
+                    marginLeft(12f)
+                    marginRight(12f)
+                    marginTop(8f)
+                    backgroundColor(McColor.dangerSoft)
+                    borderRadius(8f)
+                    padding(8f)
+                    opacity(if (ctx.error.isEmpty()) 0f else 1f)
+                }
+                Text {
+                    attr {
+                        text(ctx.error.ifEmpty { " " })
+                        fontSize(12f)
+                        color(McColor.danger)
+                    }
+                }
+            }
+
+            // 归档切换（有归档会话或正在查看归档时显示）
+            Text {
+                attr {
+                    text(
+                        when {
+                            ctx.showArchived -> "← 返回全部会话"
+                            ctx.archivedCount() > 0 -> "已归档会话 (${ctx.archivedCount()}) ›"
+                            else -> " "
+                        }
+                    )
+                    fontSize(12f)
+                    color(McColor.primary)
+                    marginLeft(16f)
+                    marginTop(10f)
+                    marginBottom(2f)
+                    opacity(
+                        if (ctx.showArchived || ctx.archivedCount() > 0) 1f else 0f
+                    )
+                }
+                event {
+                    click {
+                        ctx.showArchived = !ctx.showArchived
+                        ctx.rebuildDisplayed()
+                    }
+                }
+            }
 
             List {
                 attr {
                     flex(1f)
+                    paddingLeft(12f)
+                    paddingRight(12f)
+                    paddingTop(4f)
                 }
-                vfor({ ctx.conversations }) { conv ->
-                    conversationRow(conv) { ctx.openChat(conv) }
+                vfor({ ctx.displayed }) { conv ->
+                    conversationRow(
+                        conv = conv,
+                        onClick = { ctx.openChat(conv) },
+                        onLongPress = { ctx.actionTarget = conv },
+                    )
+                }
+            }
+
+            // 长按会话操作层
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.actionTarget != null)
+                }
+                event {
+                    click { ctx.actionTarget = null }
+                }
+                View {
+                    attr {
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text(ctx.actionTarget?.displayName() ?: "")
+                            fontSize(14f)
+                            fontWeightMedium()
+                            color(McColor.textSub)
+                            marginBottom(12f)
+                        }
+                    }
+                    convMenuItem(if (ctx.actionTarget?.pinned == true) "取消置顶" else "置顶") {
+                        ctx.setPrefs(pinned = !(ctx.actionTarget?.pinned ?: false))
+                    }
+                    convMenuItem(if (ctx.actionTarget?.muted == true) "取消免打扰" else "消息免打扰") {
+                        ctx.setPrefs(muted = !(ctx.actionTarget?.muted ?: false))
+                    }
+                    convMenuItem(if (ctx.actionTarget?.archived == true) "取消归档" else "归档会话") {
+                        ctx.setPrefs(archived = !(ctx.actionTarget?.archived ?: false))
+                    }
+                    convMenuItem("删除会话", danger = true) {
+                        ctx.deleteConv()
+                    }
+                    convMenuItem("取消") { ctx.actionTarget = null }
                 }
             }
         }
@@ -107,10 +237,11 @@ internal class HomePage : Pager() {
     // ---- 行为 ----
 
     internal fun doLogout() {
-        ChatRuntime.clearSession()
+        ChatRuntime.logout()
         Prefs.set(AppConfig.PREF_TOKEN, "")
         Prefs.set(AppConfig.PREF_USER, "")
         conversations.clear()
+        rebuildDisplayed()
         openLogin()
     }
 
@@ -135,7 +266,10 @@ internal class HomePage : Pager() {
         ChatRuntime.io {
             runCatching { ChatRuntime.loadConversations() }
                 .onSuccess { list ->
-                    runOnKuikly { conversations.diffUpdate(list) }
+                    runOnKuikly {
+                        conversations.diffUpdate(list)
+                        rebuildDisplayed()
+                    }
                 }
                 .onFailure { e ->
                     McLog.e("MC", "load conversations failed: ${e.message}")
@@ -150,7 +284,60 @@ internal class HomePage : Pager() {
         val data = JSONObject()
         data.put("convId", conv.id.toInt())
         data.put("title", conv.displayName())
+        data.put("convType", conv.type)
+        data.put("memberCount", conv.memberCount)
+        data.put("announcement", conv.announcement)
+        if (conv.peer != null) data.put("peerName", conv.peer.nickname)
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Chat", data)
+    }
+
+    internal fun setPrefs(pinned: Boolean? = null, muted: Boolean? = null, archived: Boolean? = null) {
+        val target = actionTarget ?: return
+        actionTarget = null
+        // 本地乐观更新，UI 立即响应（网络慢也不卡）
+        conversations.diffUpdate(
+            conversations.toList().map {
+                if (it.id == target.id) it.copy(
+                    pinned = pinned ?: it.pinned,
+                    muted = muted ?: it.muted,
+                    archived = archived ?: it.archived,
+                ) else it
+            },
+        )
+        rebuildDisplayed()
+
+        ChatRuntime.io {
+            runCatching { ChatRuntime.updateConversationPrefs(target.id, pinned, muted, archived) }
+                .onSuccess { runOnKuikly { refreshConversations() } }
+                .onFailure { e ->
+                    McLog.e("MC", "set prefs failed: ${e.message}")
+                    // 失败时以服务端状态为准恢复
+                    runOnKuikly {
+                        error = (e as? ApiException)?.message ?: "操作失败"
+                        refreshConversations()
+                    }
+                }
+        }
+    }
+
+    internal fun deleteConv() {
+        val target = actionTarget ?: return
+        actionTarget = null
+        ChatRuntime.io {
+            runCatching { ChatRuntime.deleteConversation(target.id) }
+                .onSuccess {
+                    runOnKuikly {
+                        conversations.diffUpdate(conversations.toList().filterNot { it.id == target.id })
+                        rebuildDisplayed()
+                    }
+                }
+                .onFailure { e ->
+                    runOnKuikly { error = (e as? ApiException)?.message ?: "删除失败" }
+                }
+        }
+    }
+
+    private fun openFriends() {        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Friends", JSONObject())
     }
 
     private fun openLogin() {
@@ -158,28 +345,56 @@ internal class HomePage : Pager() {
     }
 }
 
-private fun ViewContainer<*, *>.conversationRow(conv: ConversationDto, onClick: () -> Unit) {
+private fun ViewContainer<*, *>.conversationRow(
+    conv: ConversationDto,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
     View {
         attr {
-            height(72f)
+            height(76f)
             flexDirectionRow()
             alignItemsCenter()
             backgroundColor(McColor.card)
+            borderRadius(14f)
+            boxShadow(McColor.shadowCard)
             padding(12f)
-            marginBottom(0.5f)
+            marginBottom(8f)
         }
-        mcAvatar(colorFromHex(conv.displayColor()), conv.displayName(), 44f)
+        mcAvatar(colorFromHex(conv.displayColor()), conv.displayName(), 46f)
         View {
             attr {
                 flex(1f)
                 flexDirectionColumn()
                 marginLeft(12f)
             }
-            Text {
+            View {
                 attr {
-                    text(conv.displayName())
-                    fontSize(16f)
-                    color(McColor.text)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                }
+                Text {
+                    attr {
+                        text(conv.displayName())
+                        fontSize(16f)
+                        fontWeightMedium()
+                        color(McColor.text)
+                        lines(1)
+                    }
+                }
+                // 置顶 / 免打扰 / 归档标记
+                Text {
+                    attr {
+                        text(
+                            when {
+                                conv.pinned -> " 📌"
+                                conv.muted -> " 🔕"
+                                else -> ""
+                            }
+                        )
+                        fontSize(11f)
+                        marginLeft(4f)
+                    }
                 }
             }
             Text {
@@ -188,6 +403,8 @@ private fun ViewContainer<*, *>.conversationRow(conv: ConversationDto, onClick: 
                     fontSize(13f)
                     color(McColor.textSub)
                     marginTop(4f)
+                    lines(1)
+                    textOverFlowTail()
                 }
             }
         }
@@ -195,32 +412,41 @@ private fun ViewContainer<*, *>.conversationRow(conv: ConversationDto, onClick: 
             attr {
                 flexDirectionColumn()
                 alignItemsFlexEnd()
+                marginLeft(8f)
             }
             Text {
                 attr {
                     text(formatTimestamp(conv.lastMessageAt))
                     fontSize(11f)
-                    color(McColor.textSub)
+                    color(McColor.textHint)
                 }
             }
             if (conv.unreadCount > 0) {
-                View {
-                    attr {
-                        width(18f)
-                        height(18f)
-                        borderRadius(9f)
-                        backgroundColor(McColor.danger)
-                        allCenter()
-                        marginTop(6f)
-                    }
-                    Text {
-                        attr {
-                            text(if (conv.unreadCount > 99) "99+" else "${conv.unreadCount}")
-                            fontSize(10f)
-                            color(Color.WHITE)
-                        }
-                    }
-                }
+                mcBadge(conv.unreadCount)
+            }
+        }
+        event {
+            click { onClick() }
+            longPress { onLongPress() }
+        }
+    }
+}
+
+/** 会话长按菜单项 */
+private fun ViewContainer<*, *>.convMenuItem(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    View {
+        attr {
+            height(46f)
+            borderRadius(10f)
+            backgroundColor(McColor.textField)
+            allCenter()
+            marginBottom(8f)
+        }
+        Text {
+            attr {
+                text(text)
+                fontSize(15f)
+                color(if (danger) McColor.danger else McColor.text)
             }
         }
         event {

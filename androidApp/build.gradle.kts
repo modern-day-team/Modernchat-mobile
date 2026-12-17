@@ -48,4 +48,6 @@ dependencies {
 
     // Kuikly 的图片加载能力由宿主实现，这里用 Glide
     implementation("com.github.bumptech.glide:glide:4.12.0")
+    // 附件 /uploads 需要带 Bearer 加载（Glide 无法注入请求头，用 OkHttp 直连）
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

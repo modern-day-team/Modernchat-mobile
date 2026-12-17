@@ -1,24 +1,39 @@
 package com.modernchat.mobile.data.net
 
+import com.modernchat.mobile.config.AppConfig
+import com.modernchat.mobile.data.model.ApplyFriendRequest
 import com.modernchat.mobile.data.model.ConversationDto
+import com.modernchat.mobile.data.model.ConversationMemberDto
+import com.modernchat.mobile.data.model.ConversationPrefsRequest
+import com.modernchat.mobile.data.model.FriendItemDto
+import com.modernchat.mobile.data.model.FriendRequestDto
+import com.modernchat.mobile.data.model.HandleFriendRequest
 import com.modernchat.mobile.data.model.LoginRequest
 import com.modernchat.mobile.data.model.LoginResponse
 import com.modernchat.mobile.data.model.MessagePage
 import com.modernchat.mobile.data.model.ReadRequest
 import com.modernchat.mobile.data.model.SimpleOk
+import com.modernchat.mobile.data.model.UploadDto
 import com.modernchat.mobile.data.model.UserDto
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.request.delete
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
@@ -48,6 +63,12 @@ object ApiClient {
                 json(json)
             }
             install(WebSockets)
+            // 真实部署站偶发慢响应，给足超时
+            install(HttpTimeout) {
+                requestTimeoutMillis = 30_000
+                connectTimeoutMillis = 15_000
+                socketTimeoutMillis = 30_000
+            }
             expectSuccess = false
         }
     }
@@ -76,6 +97,38 @@ object ApiClient {
         return response.decodeOrThrow()
     }
 
+    /** 个人会话设置：置顶 / 免打扰 / 归档 */
+    suspend fun updateConversationPrefs(
+        baseUrl: String,
+        token: String,
+        convId: Long,
+        pinned: Boolean? = null,
+        muted: Boolean? = null,
+        archived: Boolean? = null,
+    ) {
+        val response = http.patch("${base(baseUrl)}/api/conversations/$convId/prefs") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(ConversationPrefsRequest(pinned = pinned, muted = muted, archived = archived))
+        }
+        response.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 删除会话（仅从自己列表移除） */
+    suspend fun deleteConversation(baseUrl: String, token: String, convId: Long) {
+        val response = http.delete("${base(baseUrl)}/api/conversations/$convId") {
+            bearer(token)
+        }
+        response.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 群成员列表 */
+    suspend fun members(baseUrl: String, token: String, convId: Long): List<ConversationMemberDto> {
+        return http.get("${base(baseUrl)}/api/conversations/$convId/members") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
     /**
      * 拉历史消息：不带 beforeId 取最新一页（降序），带 beforeId 取更早一页。
      */
@@ -94,8 +147,11 @@ object ApiClient {
         return response.decodeOrThrow()
     }
 
+    /**
+     * 已读回执（规范端点 PUT /read-cursor，POST /read 已废弃）。
+     */
     suspend fun markRead(baseUrl: String, token: String, convId: Long, upToId: Long) {
-        val response = http.post("${base(baseUrl)}/api/conversations/$convId/read") {
+        val response = http.put("${base(baseUrl)}/api/conversations/$convId/read-cursor") {
             bearer(token)
             contentType(ContentType.Application.Json)
             setBody(ReadRequest(upToId = upToId))
@@ -103,10 +159,80 @@ object ApiClient {
         response.decodeOrThrow<SimpleOk>()
     }
 
+    /** 媒体上传（multipart，字段名 file），返回本站存储 URL。 */
+    suspend fun upload(
+        baseUrl: String,
+        token: String,
+        kind: String,
+        bytes: ByteArray,
+        fileName: String,
+        mime: String,
+    ): UploadDto {
+        val response = http.post("${base(baseUrl)}/api/upload?kind=$kind") {
+            bearer(token)
+            setBody(
+                MultiPartFormDataContent(
+                    formData {
+                        append(
+                            "file",
+                            bytes,
+                            Headers.build {
+                                append(HttpHeaders.ContentType, mime)
+                                append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+                            },
+                        )
+                    },
+                ),
+            )
+        }
+        return response.decodeOrThrow()
+    }
+
+    /** 退出（免鉴权，只清服务端 cookie；移动端无 cookie，失败不影响本地清理） */
+    suspend fun logout(baseUrl: String) {
+        runCatching { http.post("${base(baseUrl)}/api/auth/logout") }
+    }
+
+    // ---- 好友（文档 §4）----
+
+    suspend fun friends(baseUrl: String, token: String): List<FriendItemDto> {
+        return http.get("${base(baseUrl)}/api/friends") { bearer(token) }.decodeOrThrow()
+    }
+
+    suspend fun friendRequests(baseUrl: String, token: String): List<FriendRequestDto> {
+        return http.get("${base(baseUrl)}/api/friends/requests") { bearer(token) }.decodeOrThrow()
+    }
+
+    suspend fun applyFriend(baseUrl: String, token: String, toUsername: String) {
+        val response = http.post("${base(baseUrl)}/api/friends/apply") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(ApplyFriendRequest(toUsername = toUsername))
+        }
+        response.decodeOrThrow<SimpleOk>()
+    }
+
+    suspend fun handleFriend(baseUrl: String, token: String, requestId: Long, accept: Boolean) {
+        val response = http.post("${base(baseUrl)}/api/friends/handle") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(HandleFriendRequest(requestId = requestId, accept = accept))
+        }
+        response.decodeOrThrow<SimpleOk>()
+    }
+
+    suspend fun searchUsers(baseUrl: String, token: String, kw: String): List<UserDto> {
+        return http.get("${base(baseUrl)}/api/users/search") {
+            bearer(token)
+            parameter("kw", kw)
+        }.decodeOrThrow()
+    }
+
     private fun io.ktor.client.request.HttpRequestBuilder.bearer(token: String) {
         header(HttpHeaders.Authorization, "Bearer $token")
         header("X-Client-Platform", "mobile")
         header("X-Client-Type", "kuikly-android")
+        header("X-Client-Version", AppConfig.CLIENT_VERSION)
     }
 
     private suspend inline fun <reified T> HttpResponse.decodeOrThrow(): T {

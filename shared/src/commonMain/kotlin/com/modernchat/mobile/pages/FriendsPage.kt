@@ -1,0 +1,513 @@
+package com.modernchat.mobile.pages
+
+import com.modernchat.mobile.data.model.FriendItemDto
+import com.modernchat.mobile.data.model.FriendRequestDto
+import com.modernchat.mobile.data.model.UserDto
+import com.modernchat.mobile.data.net.ApiException
+import com.modernchat.mobile.util.runOnKuikly
+import com.modernchat.mobile.runtime.ChatRuntime
+import com.modernchat.mobile.ui.McColor
+import com.modernchat.mobile.ui.colorFromHex
+import com.modernchat.mobile.ui.mcAvatar
+import com.tencent.kuikly.core.annotations.Page
+import com.tencent.kuikly.core.base.Color
+import com.tencent.kuikly.core.base.Direction
+import com.tencent.kuikly.core.base.ViewBuilder
+import com.tencent.kuikly.core.base.ViewContainer
+import com.tencent.kuikly.core.directives.vfor
+import com.modernchat.mobile.util.McLog
+import com.tencent.kuikly.core.module.RouterModule
+import com.tencent.kuikly.core.pager.Pager
+import com.tencent.kuikly.core.reactive.handler.observable
+import com.tencent.kuikly.core.reactive.handler.observableList
+import com.tencent.kuikly.core.views.Input
+import com.tencent.kuikly.core.views.List
+import com.tencent.kuikly.core.views.Text
+import com.tencent.kuikly.core.views.View
+
+/**
+ * 通讯录：好友列表 + 待处理申请 + 搜索添加。
+ * 接口与 docs/backend/API文档.md §4 对齐。
+ *
+ * 注意：body() 只执行一次，列表/申请/搜索区之间用 attr 级 opacity 显隐切换，
+ * 顶栏标题与右侧按钮的文本也写在 attr 块里由 observable 驱动。
+ */
+@Page("Friends")
+internal class FriendsPage : Pager() {
+
+    internal val friends by observableList<FriendItemDto>()
+    internal val requests by observableList<FriendRequestDto>()
+    internal val results by observableList<UserDto>()
+
+    internal var isAdding by observable(false)
+    internal var keyword by observable("")
+    internal var searching by observable(false)
+    internal var error by observable("")
+    internal var notice by observable("")
+
+    override fun created() {
+        super.created()
+        refresh()
+    }
+
+    override fun pageDidAppear() {
+        super.pageDidAppear()
+        refresh()
+    }
+
+    override fun body(): ViewBuilder {
+        val ctx = this
+        return {
+            attr {
+                backgroundColor(McColor.background)
+                flexDirectionColumn()
+            }
+
+            // 顶栏：标题/右侧按钮文本放 attr 块内，由 isAdding 驱动
+            View {
+                attr {
+                    height(56f)
+                    backgroundColor(McColor.card)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                    paddingLeft(8f)
+                    paddingRight(16f)
+                    boxShadow(McColor.shadowTopBar)
+                }
+                Text {
+                    attr {
+                        text("←")
+                        fontSize(22f)
+                        fontWeightMedium()
+                        color(McColor.text)
+                        marginLeft(4f)
+                        marginRight(6f)
+                    }
+                    event {
+                        click {
+                            if (ctx.isAdding) ctx.isAdding = false else ctx.close()
+                        }
+                    }
+                }
+                Text {
+                    attr {
+                        text(if (ctx.isAdding) "添加好友" else "通讯录")
+                        fontSize(17f)
+                        fontWeightMedium()
+                        color(McColor.text)
+                        flex(1f)
+                    }
+                }
+                Text {
+                    attr {
+                        text(if (ctx.isAdding) "完成" else "＋ 添加")
+                        fontSize(14f)
+                        color(McColor.primary)
+                    }
+                    event {
+                        click { ctx.isAdding = !ctx.isAdding }
+                    }
+                }
+            }
+
+            // 提示 / 错误条（attr 绑定显隐）
+            View {
+                attr {
+                    marginLeft(12f)
+                    marginRight(12f)
+                    marginTop(8f)
+                    backgroundColor(if (ctx.error.isEmpty()) McColor.primarySoft else McColor.dangerSoft)
+                    borderRadius(8f)
+                    padding(8f)
+                    opacity(if (ctx.error.isEmpty() && ctx.notice.isEmpty()) 0f else 1f)
+                }
+                Text {
+                    attr {
+                        text(
+                            when {
+                                ctx.error.isNotEmpty() -> ctx.error
+                                ctx.notice.isNotEmpty() -> ctx.notice
+                                else -> " "
+                            }
+                        )
+                        fontSize(12f)
+                        color(if (ctx.error.isEmpty()) McColor.primary else McColor.danger)
+                    }
+                }
+            }
+
+            // 添加模式：搜索 + 结果（visibility 切换，避免隐藏层拦截触摸）
+            View {
+                attr {
+                    flex(1f)
+                    flexDirectionColumn()
+                    padding(12f)
+                    visibility(ctx.isAdding)
+                }
+                Input {
+                    attr {
+                        height(44f)
+                        fontSize(15f)
+                        color(McColor.text)
+                        placeholderColor(McColor.textHint)
+                        backgroundColor(McColor.textField)
+                        borderRadius(10f)
+                        placeholder("按用户名或昵称搜索…")
+                        marginBottom(12f)
+                    }
+                    event {
+                        textDidChange { input ->
+                            ctx.keyword = input.text
+                            ctx.search()
+                        }
+                    }
+                }
+                Text {
+                    attr {
+                        text(if (ctx.searching) "搜索中…" else " ")
+                        fontSize(12f)
+                        color(McColor.textSub)
+                        marginBottom(4f)
+                    }
+                }
+                List {
+                    attr { flex(1f) }
+                    vfor({ ctx.results }) { user ->
+                        searchResultRow(user) { ctx.applyFriend(user) }
+                    }
+                }
+            }
+
+            // 列表模式：申请区块 + 好友列表（vfor 必须放在 List 容器里，事件才生效）
+            List {
+                attr {
+                    flex(1f)
+                    visibility(!ctx.isAdding)
+                }
+                // 待处理申请
+                View {
+                    attr {
+                        height(36f)
+                        paddingLeft(16f)
+                        paddingTop(12f)
+                        opacity(if (ctx.requests.isEmpty()) 0f else 1f)
+                    }
+                    Text {
+                        attr {
+                            text("待处理申请")
+                            fontSize(13f)
+                            fontWeightMedium()
+                            color(McColor.textSub)
+                        }
+                    }
+                }
+                vfor({ ctx.requests }) { req ->
+                    requestRow(req) { accept ->
+                        ctx.handle(req, accept)
+                    }
+                }
+                // 好友列表
+                View {
+                    attr {
+                        height(36f)
+                        paddingLeft(16f)
+                        paddingTop(12f)
+                        opacity(if (ctx.friends.isEmpty()) 0f else 1f)
+                    }
+                    Text {
+                        attr {
+                            text("好友 · ${ctx.friends.size}")
+                            fontSize(13f)
+                            fontWeightMedium()
+                            color(McColor.textSub)
+                        }
+                    }
+                }
+                vfor({ ctx.friends }) { item ->
+                    friendRow(item.friend) {}
+                }
+                // 空态
+                View {
+                    attr {
+                        height(120f)
+                        allCenter()
+                        opacity(if (ctx.friends.isEmpty() && ctx.requests.isEmpty()) 1f else 0f)
+                    }
+                    Text {
+                        attr {
+                            text("还没有好友，点右上角＋添加")
+                            fontSize(13f)
+                            color(McColor.textHint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- 行为 ----
+
+    private fun refresh() {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadFriends() }
+                .onSuccess { list -> runOnKuikly { friends.diffUpdate(list) } }
+                .onFailure { e -> runOnKuikly { showError(e) } }
+        }
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadFriendRequests() }
+                .onSuccess { list -> runOnKuikly { requests.diffUpdate(list) } }
+                .onFailure { e -> runOnKuikly { showError(e) } }
+        }
+    }
+
+    internal fun search() {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) {
+            searching = false
+            runOnKuikly { results.clear() }
+            return
+        }
+        searching = true
+        ChatRuntime.io {
+            runCatching { ChatRuntime.searchUsers(kw) }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        searching = false
+                        results.diffUpdate(list)
+                    }
+                }
+                .onFailure { e ->
+                    runOnKuikly {
+                        searching = false
+                        showError(e)
+                    }
+                }
+        }
+    }
+
+    internal fun applyFriend(user: UserDto) {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.applyFriend(user.username) }
+                .onSuccess {
+                    runOnKuikly {
+                        notice = "已向 ${user.nickname} 发送好友申请"
+                        results.diffUpdate(results.toList().filterNot { it.id == user.id })
+                    }
+                }
+                .onFailure { e -> runOnKuikly { showError(e) } }
+        }
+    }
+
+    internal fun handle(req: FriendRequestDto, accept: Boolean) {
+        McLog.i("FR", "handle request id=${req.id} accept=$accept")
+        ChatRuntime.io {
+            runCatching { ChatRuntime.handleFriend(req.id, accept) }
+                .onSuccess {
+                    runOnKuikly {
+                        notice = if (accept) "已同意 ${req.from.nickname} 的好友申请" else "已拒绝"
+                        requests.diffUpdate(requests.toList().filterNot { it.id == req.id })
+                        ChatRuntime.io {
+                            runCatching { ChatRuntime.loadFriends() }
+                                .onSuccess { list -> runOnKuikly { friends.diffUpdate(list) } }
+                        }
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("FR", "handle failed: ${e.message}")
+                    runOnKuikly { showError(e) }
+                }
+        }
+    }
+
+    private fun showError(e: Throwable) {
+        error = (e as? ApiException)?.message ?: e.message ?: "操作失败"
+    }
+
+    private fun close() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
+    }
+}
+
+private fun ViewContainer<*, *>.friendRow(friend: UserDto, onClick: () -> Unit) {
+    View {
+        attr {
+            height(64f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(14f)
+            boxShadow(McColor.shadowCard)
+            padding(12f)
+            marginLeft(12f)
+            marginRight(12f)
+            marginBottom(8f)
+        }
+        mcAvatar(colorFromHex(friend.avatarColor), friend.nickname, 44f)
+        View {
+            attr {
+                flex(1f)
+                flexDirectionColumn()
+                marginLeft(12f)
+            }
+            Text {
+                attr {
+                    text(friend.nickname)
+                    fontSize(16f)
+                    fontWeightMedium()
+                    color(McColor.text)
+                }
+            }
+            Text {
+                attr {
+                    text("@${friend.username}")
+                    fontSize(12f)
+                    color(McColor.textSub)
+                    marginTop(2f)
+                }
+            }
+        }
+        event {
+            click { onClick() }
+        }
+    }
+}
+
+private fun ViewContainer<*, *>.requestRow(req: FriendRequestDto, onHandle: (Boolean) -> Unit) {
+    View {
+        attr {
+            height(64f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(14f)
+            boxShadow(McColor.shadowCard)
+            padding(12f)
+            marginLeft(12f)
+            marginRight(12f)
+            marginBottom(8f)
+        }
+        mcAvatar(colorFromHex(req.from.avatarColor), req.from.nickname, 44f)
+        View {
+            attr {
+                flex(1f)
+                flexDirectionColumn()
+                marginLeft(12f)
+            }
+            Text {
+                attr {
+                    text(req.from.nickname)
+                    fontSize(16f)
+                    fontWeightMedium()
+                    color(McColor.text)
+                }
+            }
+            Text {
+                attr {
+                    text("请求添加你为好友")
+                    fontSize(12f)
+                    color(McColor.textSub)
+                    marginTop(2f)
+                }
+            }
+        }
+        View {
+            attr {
+                width(64f)
+                height(34f)
+                borderRadius(8f)
+                backgroundColor(McColor.primary)
+                allCenter()
+            }
+            Text {
+                attr {
+                    text("同意")
+                    fontSize(13f)
+                    fontWeightMedium()
+                    color(Color.WHITE)
+                }
+            }
+            event {
+                click { onHandle(true) }
+            }
+        }
+        View {
+            attr {
+                width(56f)
+                height(34f)
+                borderRadius(8f)
+                backgroundColor(McColor.textField)
+                allCenter()
+                marginLeft(8f)
+            }
+            Text {
+                attr {
+                    text("拒绝")
+                    fontSize(13f)
+                    color(McColor.textSub)
+                }
+            }
+            event {
+                click { onHandle(false) }
+            }
+        }
+    }
+}
+
+private fun ViewContainer<*, *>.searchResultRow(user: UserDto, onAdd: () -> Unit) {
+    View {
+        attr {
+            height(64f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(14f)
+            boxShadow(McColor.shadowCard)
+            padding(12f)
+            marginBottom(8f)
+        }
+        mcAvatar(colorFromHex(user.avatarColor), user.nickname, 44f)
+        View {
+            attr {
+                flex(1f)
+                flexDirectionColumn()
+                marginLeft(12f)
+            }
+            Text {
+                attr {
+                    text(user.nickname)
+                    fontSize(16f)
+                    fontWeightMedium()
+                    color(McColor.text)
+                }
+            }
+            Text {
+                attr {
+                    text("@${user.username}")
+                    fontSize(12f)
+                    color(McColor.textSub)
+                    marginTop(2f)
+                }
+            }
+        }
+        View {
+            attr {
+                width(64f)
+                height(34f)
+                borderRadius(8f)
+                backgroundColor(McColor.primarySoft)
+                allCenter()
+            }
+            Text {
+                attr {
+                    text("添加")
+                    fontSize(13f)
+                    fontWeightMedium()
+                    color(McColor.primary)
+                }
+            }
+            event {
+                click { onAdd() }
+            }
+        }
+    }
+}

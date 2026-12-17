@@ -9,11 +9,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import com.modernchat.mobile.adapter.ImagePickerModule
+import com.modernchat.mobile.adapter.MediaModule
 import com.modernchat.mobile.adapter.KRImageAdapter
 import com.modernchat.mobile.adapter.KRLogAdapter
 import com.modernchat.mobile.adapter.KRRouterAdapter
 import com.modernchat.mobile.adapter.KRThreadAdapter
 import com.modernchat.mobile.adapter.KRUncaughtExceptionHandlerAdapter
+import com.tencent.kuikly.core.render.android.IKuiklyRenderExport
 import com.tencent.kuikly.core.render.android.adapter.KuiklyRenderAdapterManager
 import com.tencent.kuikly.core.render.android.css.ktx.toMap
 import com.tencent.kuikly.core.render.android.expand.KuiklyRenderViewBaseDelegator
@@ -60,6 +63,26 @@ class KuiklyRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorD
     override fun onDestroy() {
         super.onDestroy()
         delegator.onDetach()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ImagePickerModule.REQUEST_CODE) {
+            ImagePickerModule.handleResult(this, resultCode, data)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == MediaModule.REQUEST_AUDIO_PERMISSION) {
+            MediaModule.onPermissionResult(grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        }
+    }
+
+    /** 注册自定义原生模块（相册选图、媒体等） */
+    override fun registerExternalModule(kuiklyRenderExport: IKuiklyRenderExport) {
+        kuiklyRenderExport.moduleExport("ImagePickerModule") { ImagePickerModule() }
+        kuiklyRenderExport.moduleExport("MediaModule") { MediaModule() }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
