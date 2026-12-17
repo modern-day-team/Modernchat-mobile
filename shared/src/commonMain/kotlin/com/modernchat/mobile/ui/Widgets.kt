@@ -124,6 +124,7 @@ fun ViewContainer<*, *>.mcTopBar(
                     text(rightText)
                     fontSize(14f)
                     color(McColor.primary)
+                    marginLeft(if (onRight2 != null) 20f else 0f)
                 }
                 event {
                     click { onRight() }

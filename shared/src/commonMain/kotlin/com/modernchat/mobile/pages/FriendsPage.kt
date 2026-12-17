@@ -15,6 +15,7 @@ import com.tencent.kuikly.core.base.Direction
 import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
 import com.tencent.kuikly.core.directives.vfor
+import com.tencent.kuikly.core.layout.FlexPositionType
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
 import com.tencent.kuikly.core.pager.Pager
@@ -100,7 +101,7 @@ internal class FriendsPage : Pager() {
                 }
                 Text {
                     attr {
-                        text(if (ctx.isAdding) "完成" else "＋ 添加")
+                        text(if (ctx.isAdding) "完成" else "添加")
                         fontSize(14f)
                         color(McColor.primary)
                     }
@@ -116,10 +117,13 @@ internal class FriendsPage : Pager() {
                     marginLeft(12f)
                     marginRight(12f)
                     marginTop(8f)
+                    height(if (ctx.error.isEmpty() && ctx.notice.isEmpty()) 0f else 40f)
+                    visibility(ctx.error.isNotEmpty() || ctx.notice.isNotEmpty())
                     backgroundColor(if (ctx.error.isEmpty()) McColor.primarySoft else McColor.dangerSoft)
                     borderRadius(8f)
-                    padding(8f)
-                    opacity(if (ctx.error.isEmpty() && ctx.notice.isEmpty()) 0f else 1f)
+                    paddingLeft(if (ctx.error.isEmpty() && ctx.notice.isEmpty()) 0f else 10f)
+                    flexDirectionRow()
+                    alignItemsCenter()
                 }
                 Text {
                     attr {
@@ -226,19 +230,24 @@ internal class FriendsPage : Pager() {
                 vfor({ ctx.friends }) { item ->
                     friendRow(item.friend) {}
                 }
-                // 空态
-                View {
+            }
+
+            // 空态提示（列表为空时居中显示）
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(150f)
+                    height(160f)
+                    allCenter()
+                    visibility(ctx.friends.isEmpty() && ctx.requests.isEmpty() && !ctx.isAdding)
+                }
+                Text {
                     attr {
-                        height(120f)
-                        allCenter()
-                        opacity(if (ctx.friends.isEmpty() && ctx.requests.isEmpty()) 1f else 0f)
-                    }
-                    Text {
-                        attr {
-                            text("还没有好友，点右上角＋添加")
-                            fontSize(13f)
-                            color(McColor.textHint)
-                        }
+                        text("还没有好友，点右上角「添加」搜索用户")
+                        fontSize(13f)
+                        color(McColor.textHint)
                     }
                 }
             }

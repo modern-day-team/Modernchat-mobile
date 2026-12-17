@@ -14,10 +14,12 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 图片消息 | 输入栏 🖼 按钮 → **原生相册选图**（Kuikly 原生模块桥：选图 + 压缩 1600px + 上传在宿主完成）→ WS `chat` 帧 `msgType=image` → 气泡 `Image` 渲染（附件带 Bearer 加载） |
 | 语音消息 | 输入栏 🎤 按钮 → MediaRecorder 录制（m4a）→ `POST /api/upload?kind=audio` → WS `msgType=audio`；点击语音气泡用 MediaPlayer 播放（附件带 Bearer 先下载缓存） |
 | 视频/文件 | 点击消息 → 原生模块带 Bearer 下载到缓存 → FileProvider + 系统播放器/查看器打开 |
-| 消息交互 | 长按消息弹操作层：**表情回应**（👍❤️😂😮😢🎉，WS `reaction`）、**撤回**（WS `recall`，2 分钟时限由服务端校验）、**编辑**（WS `edit`，5 分钟内，显示「已编辑」）、**引用回复**（`chat` 帧带 `replyToId`，气泡内渲染引用摘要）；`typing` 帧节流上报、撤回/编辑/reaction 帧实时局部更新 |
+| 消息交互 | 长按消息弹操作层：**表情回应**（WS `reaction`）、**撤回**（WS `recall`，2 分钟时限由服务端校验）、**编辑**（WS `edit`，5 分钟内，显示「已编辑」）、**引用回复**（`chat` 帧带 `replyToId`，气泡内渲染引用摘要）、**转发**；`typing` 帧节流上报、撤回/编辑/reaction 帧实时局部更新；发送失败的气泡显示「发送失败，点此重试」 |
 | 会话管理 | 长按会话：置顶 / 免打扰 / 归档（主列表过滤 + 归档入口切换）/ 删除会话；置顶排序、📌/🔕 标记、乐观更新 |
 | 群功能 | 群公告折叠条（点击展开）、群成员列表弹层、**@提醒**（输入栏 @ 按钮选人 → `chat` 帧带 `mentions`） |
 | 搜索 | 首页搜索入口 → 搜索页（`GET /api/search/messages?kw=&limit=`），结果含会话名/发送者/时间，点击直接进入对应会话 |
+| 图片消息 | 点击气泡调用原生模块打开大图（带 Bearer 下载后交给系统查看器） |
+| 未读管理 | 聊天页进入/收到新消息时同时上报 WS `read` 与 `PUT /:id/read-cursor`；会话长按「标记已读」一键清零 |
 | 转发 | 长按消息 → 转发 → 会话选择器（含归档会话）；`chat` 帧带 `forwarded:true`，保留原消息类型与内容，同会话转发本地即时回显 |
 | 账号 | 昵称修改、**头像上传**（原生相册选图 → 上传 → `PATCH /api/me`）、登录设备列表与撤销、**两步验证**（验证器 App TOTP 开启/校验 6 位码/展示一次性恢复码 / 邮箱验证码开启 / 密码再认证关闭） |
 | 已读上报 | WS `read` 帧 + **`PUT /api/conversations/:id/read-cursor`**（文档规范端点，POST /read 已废弃） |
@@ -106,7 +108,9 @@ adb -s 127.0.0.1:16384 reverse tcp:8080 tcp:8080
 ## Kuikly 两个硬约束（踩过坑）
 
 1. **`body()` 只在页面创建时执行一次**：状态变化不会重建整棵视图树，动态内容必须写在 `attr { }` 里（由 observable 绑定驱动局部更新），列表用 `observableList` + `vfor` + `diffUpdate`；页面级状态切换（登录态）用**页面跳转**而不是条件分支。
-2. **Kuikly API 不能跑在 Android 主线程**：`KuiklyRenderJvmContextHandler.callNative` 里有 `assert(!isMainThread())`。网络回调跑在 `Dispatchers.Default` 上，必须用 `Pager.runOnKuikly {}`（内部走 `setTimeout`）切回 Kuikly 业务线程再改状态或跳页，否则崩溃。
+2. **`visibility(false)` 仍占布局**：隐藏两个并列分支时要么用绝对定位叠放，要么 `height(0)` + `visibility(false)` 组合，否则隐藏内容会把可见内容顶出屏幕（弹层 / 空态条）。
+3. **聊天列表吸底**：List 懒布局，`setContentOffset(0, 99999)` 会滚出内容区变空白；正确做法是 `contentSizeChanged` 里用 `内容高度 - 可视高度` 计算 offset，并用 `stickBottom` 标记区分用户上滑。
+4. **Kuikly API 不能跑在 Android 主线程**：`KuiklyRenderJvmContextHandler.callNative` 里有 `assert(!isMainThread())`。网络回调跑在 `Dispatchers.Default` 上，必须用 `Pager.runOnKuikly {}`（内部走 `setTimeout`）切回 Kuikly 业务线程再改状态或跳页，否则崩溃。
 
 ## 已知坑（本仓库已规避）
 

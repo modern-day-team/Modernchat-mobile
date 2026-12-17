@@ -116,28 +116,32 @@ internal class HomePage : Pager() {
 
             mcTopBar(
                 title = "ModernChat",
-                rightText = "通讯录",
-                onRight = { ctx.openFriends() },
-                rightText2 = "我",
-                onRight2 = { ctx.openProfile() },
+                rightText = "我",
+                onRight = { ctx.openProfile() },
+                rightText2 = "通讯录",
+                onRight2 = { ctx.openFriends() },
             )
 
-            // 错误提示条
+            // 错误提示条（空时高度归零，避免占位留下空白）
             View {
                 attr {
-                    marginLeft(12f)
-                    marginRight(12f)
-                    marginTop(8f)
+                    height(if (ctx.error.isEmpty()) 0f else 42f)
+                    visibility(ctx.error.isNotEmpty())
+                    marginLeft(if (ctx.error.isEmpty()) 0f else 12f)
+                    marginRight(if (ctx.error.isEmpty()) 0f else 12f)
+                    marginTop(if (ctx.error.isEmpty()) 0f else 8f)
                     backgroundColor(McColor.dangerSoft)
                     borderRadius(8f)
-                    padding(8f)
-                    opacity(if (ctx.error.isEmpty()) 0f else 1f)
+                    paddingLeft(if (ctx.error.isEmpty()) 0f else 10f)
+                    flexDirectionRow()
+                    alignItemsCenter()
                 }
                 Text {
                     attr {
-                        text(ctx.error.ifEmpty { " " })
+                        text(ctx.error)
                         fontSize(12f)
                         color(McColor.danger)
+                        lines(1)
                     }
                 }
             }
@@ -158,16 +162,10 @@ internal class HomePage : Pager() {
                 }
                 Text {
                     attr {
-                        text("🔍")
-                        fontSize(13f)
-                    }
-                }
-                Text {
-                    attr {
                         text("搜索消息")
                         fontSize(14f)
                         color(McColor.textHint)
-                        marginLeft(6f)
+                        marginLeft(14f)
                     }
                 }
                 event {
@@ -188,11 +186,8 @@ internal class HomePage : Pager() {
                     fontSize(12f)
                     color(McColor.primary)
                     marginLeft(16f)
-                    marginTop(10f)
-                    marginBottom(2f)
-                    opacity(
-                        if (ctx.showArchived || ctx.archivedCount() > 0) 1f else 0f
-                    )
+                    height(if (ctx.showArchived || ctx.archivedCount() > 0) 26f else 0f)
+                    visibility(ctx.showArchived || ctx.archivedCount() > 0)
                 }
                 event {
                     click {
@@ -208,6 +203,30 @@ internal class HomePage : Pager() {
                     paddingLeft(12f)
                     paddingRight(12f)
                     paddingTop(4f)
+                }
+                // 空态提示
+                View {
+                    attr {
+                        height(if (ctx.displayed.isEmpty()) 120f else 0f)
+                        allCenter()
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text("暂无会话")
+                            fontSize(15f)
+                            fontWeightMedium()
+                            color(McColor.textSub)
+                        }
+                    }
+                    Text {
+                        attr {
+                            text("点右上角「通讯录」添加好友开始聊天")
+                            fontSize(12f)
+                            color(McColor.textHint)
+                            marginTop(8f)
+                        }
+                    }
                 }
                 vfor({ ctx.displayed }) { conv ->
                     conversationRow(
@@ -249,19 +268,27 @@ internal class HomePage : Pager() {
                             marginBottom(12f)
                         }
                     }
-                    convMenuItem(if (ctx.actionTarget?.pinned == true) "取消置顶" else "置顶") {
+                    convMenuItem({ if (ctx.actionTarget?.pinned == true) "取消置顶" else "置顶" }) {
                         ctx.setPrefs(pinned = !(ctx.actionTarget?.pinned ?: false))
                     }
-                    convMenuItem(if (ctx.actionTarget?.muted == true) "取消免打扰" else "消息免打扰") {
+                    convMenuItem({ if (ctx.actionTarget?.muted == true) "取消免打扰" else "消息免打扰" }) {
                         ctx.setPrefs(muted = !(ctx.actionTarget?.muted ?: false))
                     }
-                    convMenuItem(if (ctx.actionTarget?.archived == true) "取消归档" else "归档会话") {
+                    // 有未读时才显示“标记已读”（高度归零隐藏，避免菜单出现空行）
+                    View {
+                        attr {
+                            height(if ((ctx.actionTarget?.unreadCount ?: 0) > 0) 54f else 0f)
+                            flexDirectionColumn()
+                        }
+                        convMenuItem({ "标记已读" }) { ctx.markReadConv() }
+                    }
+                    convMenuItem({ if (ctx.actionTarget?.archived == true) "取消归档" else "归档会话" }) {
                         ctx.setPrefs(archived = !(ctx.actionTarget?.archived ?: false))
                     }
-                    convMenuItem("删除会话", danger = true) {
+                    convMenuItem({ "删除会话" }, danger = true) {
                         ctx.deleteConv()
                     }
-                    convMenuItem("取消") { ctx.actionTarget = null }
+                    convMenuItem({ "取消" }) { ctx.actionTarget = null }
                 }
             }
         }
@@ -353,6 +380,27 @@ internal class HomePage : Pager() {
         }
     }
 
+    /** 会话长按「标记已读」：先更新本地未读，再同步服务端 read-cursor */
+    internal fun markReadConv() {
+        val target = actionTarget ?: return
+        actionTarget = null
+        conversations.diffUpdate(
+            conversations.toList().map {
+                if (it.id == target.id) it.copy(unreadCount = 0, mentionUnread = false) else it
+            },
+        )
+        rebuildDisplayed()
+        ChatRuntime.io {
+            runCatching {
+                ChatRuntime.markRead(target.id, target.lastMessageId)
+                ChatRuntime.sendRead(target.id, target.lastMessageId)
+            }.onFailure { e ->
+                McLog.e("MC", "mark read conv failed: ${e.message}")
+                runOnKuikly { refreshConversations() }
+            }
+        }
+    }
+
     internal fun deleteConv() {
         val target = actionTarget ?: return
         actionTarget = null
@@ -423,20 +471,10 @@ private fun ViewContainer<*, *>.conversationRow(
                         lines(1)
                     }
                 }
-                // 置顶 / 免打扰 / 归档标记
-                Text {
-                    attr {
-                        text(
-                            when {
-                                conv.pinned -> " 📌"
-                                conv.muted -> " 🔕"
-                                else -> ""
-                            }
-                        )
-                        fontSize(11f)
-                        marginLeft(4f)
-                    }
-                }
+                // 置顶 / 免打扰 / @我 标记
+                if (conv.pinned) convTag("置顶")
+                else if (conv.muted) convTag("免打扰")
+                if (conv.mentionUnread) convTag("@我", danger = true)
             }
             Text {
                 attr {
@@ -473,8 +511,30 @@ private fun ViewContainer<*, *>.conversationRow(
     }
 }
 
+/** 会话行小标签（置顶 / 免打扰 / @我） */
+private fun ViewContainer<*, *>.convTag(text: String, danger: Boolean = false) {
+    View {
+        attr {
+            borderRadius(4f)
+            backgroundColor(if (danger) McColor.dangerSoft else McColor.textField)
+            paddingLeft(5f)
+            paddingRight(5f)
+            paddingTop(1f)
+            paddingBottom(1f)
+            marginLeft(5f)
+        }
+        Text {
+            attr {
+                text(text)
+                fontSize(10f)
+                color(if (danger) McColor.danger else McColor.textSub)
+            }
+        }
+    }
+}
+
 /** 会话长按菜单项 */
-private fun ViewContainer<*, *>.convMenuItem(text: String, danger: Boolean = false, onClick: () -> Unit) {
+private fun ViewContainer<*, *>.convMenuItem(text: () -> String, danger: Boolean = false, onClick: () -> Unit) {
     View {
         attr {
             height(46f)
@@ -485,7 +545,7 @@ private fun ViewContainer<*, *>.convMenuItem(text: String, danger: Boolean = fal
         }
         Text {
             attr {
-                text(text)
+                text(text())
                 fontSize(15f)
                 color(if (danger) McColor.danger else McColor.text)
             }

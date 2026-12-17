@@ -67,6 +67,8 @@ internal class ChatPage : Pager() {
     internal var showMembers by observable(false)
     internal var showMentionPicker by observable(false)
     internal var recording by observable(false)
+    /** 是否跟随最新消息（用户上滑后置 false，发送/收到新消息时置 true） */
+    internal var stickBottom by observable(true)
 
     /** 待转发的消息 + 转发目标会话选择器 */
     internal var forwardTarget by observable<MessageDto?>(null)
@@ -157,66 +159,93 @@ internal class ChatPage : Pager() {
                 onRight = memberAction,
             )
 
-            // 群公告条（点击展开/收起；无公告时不渲染）
-            if (ctx.announcement.isNotEmpty()) {
-                View {
+            // 群公告条（点击展开/收起；无公告时高度归零）
+            View {
+                attr {
+                    height(if (ctx.announcement.isEmpty()) 0f else 34f)
+                    visibility(ctx.announcement.isNotEmpty())
+                    marginLeft(if (ctx.announcement.isEmpty()) 0f else 12f)
+                    marginRight(if (ctx.announcement.isEmpty()) 0f else 12f)
+                    marginTop(if (ctx.announcement.isEmpty()) 0f else 8f)
+                    backgroundColor(McColor.primarySoft)
+                    borderRadius(8f)
+                    paddingLeft(10f)
+                    paddingRight(10f)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                }
+                event {
+                    click { ctx.announcementExpanded = !ctx.announcementExpanded }
+                }
+                Text {
                     attr {
-                        marginLeft(12f)
-                        marginRight(12f)
-                        marginTop(8f)
-                        backgroundColor(McColor.primarySoft)
-                        borderRadius(8f)
-                        padding(8f)
+                        text("公告")
+                        fontSize(11f)
+                        fontWeightMedium()
+                        color(McColor.primary)
+                        marginRight(6f)
                     }
-                    event {
-                        click { ctx.announcementExpanded = !ctx.announcementExpanded }
-                    }
-                    Text {
-                        attr {
-                            text("📢 ${ctx.announcement}")
-                            fontSize(12f)
-                            color(McColor.primary)
-                            lines(if (ctx.announcementExpanded) 10 else 1)
-                        }
+                }
+                Text {
+                    attr {
+                        text(ctx.announcement)
+                        fontSize(12f)
+                        color(McColor.primary)
+                        flex(1f)
+                        lines(if (ctx.announcementExpanded) 10 else 1)
+                        textOverFlowTail()
                     }
                 }
             }
 
-            // 错误提示条：靠 attr 绑定空/非空来显隐，避免 body 级别的条件分支
+            // 错误提示条：空时高度归零
             View {
                 attr {
-                    marginLeft(12f)
-                    marginRight(12f)
-                    marginTop(8f)
+                    height(if (ctx.error.isEmpty()) 0f else 42f)
+                    visibility(ctx.error.isNotEmpty())
+                    marginLeft(if (ctx.error.isEmpty()) 0f else 12f)
+                    marginRight(if (ctx.error.isEmpty()) 0f else 12f)
+                    marginTop(if (ctx.error.isEmpty()) 0f else 8f)
                     backgroundColor(McColor.dangerSoft)
                     borderRadius(8f)
-                    padding(8f)
-                    opacity(if (ctx.error.isEmpty()) 0f else 1f)
+                    paddingLeft(if (ctx.error.isEmpty()) 0f else 10f)
+                    flexDirectionRow()
+                    alignItemsCenter()
                 }
                 Text {
                     attr {
-                        text(ctx.error.ifEmpty { " " })
+                        text(ctx.error)
                         fontSize(12f)
                         color(McColor.danger)
+                        lines(1)
                     }
                 }
             }
 
             List {
                 ref { ctx.listRef = it }
+                event {
+                    // 用户手动上滑后不再强制吸底
+                    dragBegin { ctx.stickBottom = false }
+                    // 懒布局下内容高度晚于数据更新，高度变化时再贴到底部
+                    contentSizeChanged { _, _ ->
+                        if (ctx.stickBottom) ctx.scrollToBottomNow()
+                    }
+                }
                 attr {
                     flex(1f)
                     paddingLeft(12f)
                     paddingRight(12f)
                     paddingTop(4f)
+                    paddingBottom(20f)
                 }
 
                 // 加载更早消息：没有更多时用透明度隐藏，保留 attr 级绑定
                 View {
                     attr {
-                        height(32f)
+                        height(if (ctx.hasMore) 32f else 0f)
+                        visibility(ctx.hasMore)
                         allCenter()
-                        opacity(if (ctx.hasMore) 1f else 0f)
                     }
                     Text {
                         attr {
@@ -234,9 +263,10 @@ internal class ChatPage : Pager() {
                     chatMessageRow(
                         msg = msg,
                         mine = msg.senderId == ctx.myId || msg.isPending(),
-                        failed = ctx.failedIds.contains(msg.clientMsgId),
+                        failed = { ctx.failedIds.contains(msg.clientMsgId) },
                         onLongPress = { ctx.actionTarget = msg },
                         onMedia = { ctx.handleMediaTap(msg) },
+                        onRetry = { ctx.retrySend(msg) },
                     )
                 }
             }
@@ -244,12 +274,11 @@ internal class ChatPage : Pager() {
             // 对方正在输入
             Text {
                 attr {
-                    text(ctx.typingText.ifEmpty { " " })
+                    text(ctx.typingText)
                     fontSize(11f)
                     color(McColor.textHint)
                     marginLeft(16f)
-                    marginBottom(2f)
-                    opacity(if (ctx.typingText.isEmpty()) 0f else 1f)
+                    height(if (ctx.typingText.isEmpty()) 0f else 18f)
                 }
             }
 
@@ -565,6 +594,7 @@ internal class ChatPage : Pager() {
     internal fun loadMore() {
         if (loadingMore) return
         val oldest = messages.firstOrNull { it.id > 0 } ?: return
+        stickBottom = false
         loadingMore = true
         ChatRuntime.io {
             runCatching { ChatRuntime.loadMessages(convId, beforeId = oldest.id) }
@@ -634,6 +664,16 @@ internal class ChatPage : Pager() {
             failedIds.add(clientMsgId)
         }
         scrollToBottom()
+    }
+
+    /** 发送失败后点击气泡重试（复用 clientMsgId，服务端幂等） */
+    internal fun retrySend(msg: MessageDto) {
+        val cid = msg.clientMsgId
+        if (cid.isEmpty() || !failedIds.contains(cid)) return
+        failedIds.diffUpdate(failedIds.toList().filterNot { it == cid })
+        if (!ChatRuntime.sendChat(convId, msg.content, cid, msgType = msg.msgType, replyToId = msg.replyToId)) {
+            failedIds.add(cid)
+        }
     }
 
     internal fun doRecall(msg: MessageDto) {
@@ -870,12 +910,28 @@ internal class ChatPage : Pager() {
     private fun markReadLatest() {
         val last = messages.lastOrNull { it.id > 0 } ?: return
         ChatRuntime.sendRead(convId, last.id)
+        // 真实后端以 read-cursor 为准（未读数清零），WS read 只是实时通知
+        ChatRuntime.io {
+            runCatching { ChatRuntime.markRead(convId, last.id) }
+                .onFailure { e -> McLog.e("MC", "mark read failed: ${e.message}") }
+        }
     }
 
     private fun scrollToBottom() {
-        setTimeout(pagerId, 60) {
-            listRef?.view?.setContentOffset(0f, 99999f, true)
+        // 列表按需布局（尤其图片消息），内容高度要过一会儿才稳定：多次校正到最新消息
+        stickBottom = true
+        for (delay in intArrayOf(60, 350, 800, 1400)) {
+            setTimeout(pagerId, delay) { scrollToBottomNow() }
         }
+    }
+
+    /** 滚到列表底部：offset = 内容高度 - 可视高度（直接给超大值会滚出内容区变空白） */
+    internal fun scrollToBottomNow() {
+        val list = listRef?.view ?: return
+        val contentHeight = list.contentView?.frame?.height ?: return
+        val viewport = list.frame.height
+        val offset = (contentHeight - viewport).coerceAtLeast(0f)
+        list.setContentOffset(0f, offset, false)
     }
 
     internal fun openMembers() {
@@ -902,7 +958,7 @@ internal class ChatPage : Pager() {
                 runOnKuikly {
                     if (started) {
                         recording = true
-                        notice = "录音中，点 🎤 结束"
+                        notice = "录音中，点「停止」结束"
                     } else {
                         error = "无法录音（请检查麦克风权限）"
                     }
@@ -927,6 +983,7 @@ internal class ChatPage : Pager() {
             com.modernchat.mobile.platform.MediaModule.MODULE_NAME,
         )
         when (msg.msgType) {
+            "image" -> media.openMedia(msg.content, "image")
             "audio" -> media.playAudio(msg.content)
             "video" -> media.openMedia(msg.content, "video")
             "file" -> media.openMedia(msg.content, "file")
@@ -982,9 +1039,10 @@ internal class ChatPage : Pager() {
 private fun ViewContainer<*, *>.chatMessageRow(
     msg: MessageDto,
     mine: Boolean,
-    failed: Boolean,
+    failed: () -> Boolean,
     onLongPress: () -> Unit,
     onMedia: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     View {
         attr {
@@ -994,6 +1052,7 @@ private fun ViewContainer<*, *>.chatMessageRow(
         }
         event {
             longPress { onLongPress() }
+            click { if (failed()) onRetry() }
         }
 
         // 已撤回：居中系统提示条
@@ -1060,13 +1119,18 @@ private fun ViewContainer<*, *>.chatMessageRow(
                     }
                 }
                 if (msg.msgType == "image") {
-                    Image {
-                        attr {
-                            src(resolveImageUrl(msg.content))
-                            width(220f)
-                            height(148f)
-                            resizeCover()
-                            borderRadius(10f)
+                    View {
+                        event {
+                            click { onMedia() }
+                        }
+                        Image {
+                            attr {
+                                src(resolveImageUrl(msg.content))
+                                width(220f)
+                                height(148f)
+                                resizeCover()
+                                borderRadius(10f)
+                            }
                         }
                     }
                 } else if (msg.msgType == "text") {
@@ -1138,7 +1202,7 @@ private fun ViewContainer<*, *>.chatMessageRow(
                     text(
                         buildString {
                             when {
-                                failed -> append("发送失败")
+                                failed() -> append("发送失败，点此重试")
                                 msg.isPending() -> append("发送中…")
                                 else -> append(formatTimestamp(msg.createdAt))
                             }
@@ -1147,7 +1211,7 @@ private fun ViewContainer<*, *>.chatMessageRow(
                         }
                     )
                     fontSize(10f)
-                    color(if (failed) McColor.danger else McColor.textHint)
+                    color(if (failed()) McColor.danger else McColor.textHint)
                     marginTop(4f)
                 }
             }
@@ -1166,12 +1230,12 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
         // 引用 / 编辑提示条
         View {
             attr {
+                height(if (page.replyTarget == null && page.editing == null) 0f else 34f)
+                visibility(page.replyTarget != null || page.editing != null)
                 flexDirectionRow()
                 alignItemsCenter()
-                paddingLeft(16f)
-                paddingRight(16f)
-                paddingTop(8f)
-                opacity(if (page.replyTarget == null && page.editing == null) 0f else 1f)
+                paddingLeft(if (page.replyTarget == null && page.editing == null) 0f else 16f)
+                paddingRight(if (page.replyTarget == null && page.editing == null) 0f else 16f)
             }
             Text {
                 attr {
@@ -1250,8 +1314,9 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
                 }
                 Text {
                     attr {
-                        text("🖼")
-                        fontSize(18f)
+                        text("图片")
+                        fontSize(12f)
+                        color(McColor.text)
                     }
                 }
                 event {
@@ -1270,8 +1335,8 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
                 }
                 Text {
                     attr {
-                        text(if (page.recording) "■" else "🎤")
-                        fontSize(16f)
+                        text(if (page.recording) "停止" else "语音")
+                        fontSize(12f)
                         color(if (page.recording) Color.WHITE else McColor.text)
                     }
                 }
