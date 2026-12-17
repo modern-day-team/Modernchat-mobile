@@ -373,7 +373,7 @@ internal class HomePage : Pager() {
                     McLog.e("MC", "set prefs failed: ${e.message}")
                     // 失败时以服务端状态为准恢复
                     runOnKuikly {
-                        error = (e as? ApiException)?.message ?: "操作失败"
+                        showError((e as? ApiException)?.message ?: "操作失败")
                         refreshConversations()
                     }
                 }
@@ -381,6 +381,12 @@ internal class HomePage : Pager() {
     }
 
     /** 会话长按「标记已读」：先更新本地未读，再同步服务端 read-cursor */
+    /** 显示错误提示并 4 秒后自动消失 */
+    internal fun showError(message: String) {
+        error = message
+        setTimeout(pagerId, 4000) { if (error == message) error = "" }
+    }
+
     internal fun markReadConv() {
         val target = actionTarget ?: return
         actionTarget = null
@@ -413,7 +419,7 @@ internal class HomePage : Pager() {
                     }
                 }
                 .onFailure { e ->
-                    runOnKuikly { error = (e as? ApiException)?.message ?: "删除失败" }
+                    runOnKuikly { showError((e as? ApiException)?.message ?: "删除失败") }
                 }
         }
     }
