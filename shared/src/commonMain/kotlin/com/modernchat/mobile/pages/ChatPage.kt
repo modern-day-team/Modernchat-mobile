@@ -983,9 +983,10 @@ internal class ChatPage : Pager() {
             com.modernchat.mobile.platform.MediaModule.MODULE_NAME,
         )
         when (msg.msgType) {
-            "image" -> media.openMedia(msg.content, "image")
+            // 图片/视频用应用内原生查看器，不跳系统 UI
+            "image" -> media.openViewer(msg.content, "image")
             "audio" -> media.playAudio(msg.content)
-            "video" -> media.openMedia(msg.content, "video")
+            "video" -> media.openViewer(msg.content, "video")
             "file" -> media.openMedia(msg.content, "file")
         }
     }

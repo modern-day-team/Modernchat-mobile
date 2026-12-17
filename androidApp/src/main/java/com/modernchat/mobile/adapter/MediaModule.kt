@@ -35,6 +35,11 @@ class MediaModule : KuiklyRenderBaseModule() {
             "playAudio" -> playAudio(ctx, args.optString("url"), callback)
             "stopAudio" -> stopAudio()
             "openMedia" -> openMedia(ctx, args.optString("url"), args.optString("kind"))
+            "openViewer" -> com.modernchat.mobile.MediaViewerActivity.start(
+                ctx,
+                args.optString("url"),
+                args.optString("kind"),
+            )
         }
         return null
     }

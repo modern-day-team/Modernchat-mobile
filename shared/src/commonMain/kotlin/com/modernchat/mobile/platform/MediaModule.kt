@@ -30,6 +30,17 @@ class MediaModule : Module() {
         syncToNativeMethod("playAudio", JSONObject().apply { put("url", url) }) { }
     }
 
+    /** 应用内全屏查看：kind = image / video（原生查看器，图片可缩放，视频原生播放） */
+    fun openViewer(url: String, kind: String) {
+        syncToNativeMethod(
+            "openViewer",
+            JSONObject().apply {
+                put("url", url)
+                put("kind", kind)
+            },
+        ) { }
+    }
+
     /** kind: video / file / image */
     fun openMedia(url: String, kind: String) {
         syncToNativeMethod(
