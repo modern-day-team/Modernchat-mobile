@@ -10,6 +10,7 @@ import com.modernchat.mobile.data.model.MessagePage
 import com.modernchat.mobile.data.model.ReactionFrame
 import com.modernchat.mobile.data.model.ReadFrame
 import com.modernchat.mobile.data.model.RecallFrame
+import com.modernchat.mobile.data.model.SearchHitDto
 import com.modernchat.mobile.data.model.TypingFrame
 import com.modernchat.mobile.data.model.UploadDto
 import com.modernchat.mobile.data.model.UserDto
@@ -134,6 +135,7 @@ object ChatRuntime {
         msgType: String = "text",
         replyToId: Long? = null,
         mentions: List<Long>? = null,
+        forwarded: Boolean? = null,
     ): Boolean {
         val frame = ApiClient.json.encodeToString(
             ChatFrame.serializer(),
@@ -144,6 +146,7 @@ object ChatRuntime {
                 msgType = msgType,
                 replyToId = replyToId,
                 mentions = mentions,
+                forwarded = forwarded,
             ),
         )
         if (!socket.send(frame)) return false
@@ -172,6 +175,37 @@ object ChatRuntime {
         socket.send(ApiClient.json.encodeToString(TypingFrame.serializer(), TypingFrame(convId = convId)))
     }
 
+    // ---- 账号 ----
+
+    /** 从服务端刷新当前用户资料（修正本地缓存） */
+    suspend fun refreshMe(): UserDto {
+        val user = ApiClient.me(baseUrl, token)
+        me = user
+        return user
+    }
+
+    suspend fun updateMe(nickname: String? = null, avatar: String? = null): UserDto {
+        val user = ApiClient.updateMe(baseUrl, token, nickname, avatar)
+        me = user
+        return user
+    }
+
+    suspend fun loadSessions() = ApiClient.sessions(baseUrl, token)
+
+    suspend fun deleteSession(id: Long) = ApiClient.deleteSession(baseUrl, token, id)
+
+    suspend fun loadTwofa() = ApiClient.twofaStatus(baseUrl, token)
+
+    suspend fun startTotpSetup() = ApiClient.twofaTotpSetup(baseUrl, token)
+
+    suspend fun enableTotp(code: String, password: String) = ApiClient.twofaTotpEnable(baseUrl, token, code, password)
+
+    suspend fun sendEmailCode() = ApiClient.twofaEmailCode(baseUrl, token)
+
+    suspend fun enableByEmail(code: String, password: String) = ApiClient.twofaEmailEnable(baseUrl, token, code, password)
+
+    suspend fun disableTwofa(password: String) = ApiClient.twofaDisable(baseUrl, token, password)
+
     // ---- 好友 ----
 
     suspend fun loadFriends(): List<FriendItemDto> = ApiClient.friends(baseUrl, token)
@@ -184,6 +218,9 @@ object ChatRuntime {
         ApiClient.handleFriend(baseUrl, token, requestId, accept)
 
     suspend fun searchUsers(kw: String): List<UserDto> = ApiClient.searchUsers(baseUrl, token, kw)
+
+    suspend fun searchMessages(kw: String, convId: Long? = null, limit: Int = 20): List<SearchHitDto> =
+        ApiClient.searchMessages(baseUrl, token, kw, convId, limit)
 
     // ---- 媒体 ----
 

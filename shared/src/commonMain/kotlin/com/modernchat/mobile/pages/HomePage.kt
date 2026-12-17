@@ -118,8 +118,8 @@ internal class HomePage : Pager() {
                 title = "ModernChat",
                 rightText = "通讯录",
                 onRight = { ctx.openFriends() },
-                rightText2 = "退出",
-                onRight2 = { ctx.doLogout() },
+                rightText2 = "我",
+                onRight2 = { ctx.openProfile() },
             )
 
             // 错误提示条
@@ -139,6 +139,39 @@ internal class HomePage : Pager() {
                         fontSize(12f)
                         color(McColor.danger)
                     }
+                }
+            }
+
+            // 搜索入口
+            View {
+                attr {
+                    height(38f)
+                    marginLeft(12f)
+                    marginRight(12f)
+                    marginTop(8f)
+                    backgroundColor(McColor.card)
+                    borderRadius(19f)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                    paddingLeft(14f)
+                    boxShadow(McColor.shadowCard)
+                }
+                Text {
+                    attr {
+                        text("🔍")
+                        fontSize(13f)
+                    }
+                }
+                Text {
+                    attr {
+                        text("搜索消息")
+                        fontSize(14f)
+                        color(McColor.textHint)
+                        marginLeft(6f)
+                    }
+                }
+                event {
+                    click { ctx.openSearch() }
                 }
             }
 
@@ -335,6 +368,14 @@ internal class HomePage : Pager() {
                     runOnKuikly { error = (e as? ApiException)?.message ?: "删除失败" }
                 }
         }
+    }
+
+    private fun openProfile() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Profile", JSONObject())
+    }
+
+    private fun openSearch() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Search", JSONObject())
     }
 
     private fun openFriends() {        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Friends", JSONObject())

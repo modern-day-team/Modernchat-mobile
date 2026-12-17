@@ -187,6 +187,81 @@ data class ConversationPrefsRequest(
     val archived: Boolean? = null,
 )
 
+/** 消息搜索命中（GET /api/search/messages） */
+@Serializable
+data class SearchHitDto(
+    val messageId: Long = 0,
+    val conversationId: Long = 0,
+    val convType: Int = 1,
+    val convName: String = "",
+    val senderId: Long = 0,
+    val senderNickname: String = "",
+    val msgType: String = "text",
+    val content: String = "",
+    val createdAt: String = "",
+)
+
+/** 登录设备（GET /api/me/sessions） */
+@Serializable
+data class SessionViewDto(
+    val id: Long = 0,
+    val platform: String = "",
+    val clientType: String = "",
+    val appVersion: String = "",
+    val ip: String = "",
+    val createdAt: String = "",
+    val lastSeenAt: String = "",
+    val current: Boolean = false,
+)
+
+@Serializable
+data class SessionsResponse(
+    val sessions: List<SessionViewDto> = emptyList(),
+)
+
+/** PATCH /api/me 请求体 */
+@Serializable
+data class MeUpdateRequest(
+    val nickname: String? = null,
+    val avatar: String? = null,
+)
+
+/** GET /api/me/2fa */
+@Serializable
+data class TwoFaStatus(
+    val enabled: Boolean = false,
+    val method: String = "",
+    val email: Boolean = false,
+)
+
+/** TOTP 初始化结果（未启用，需用验证器录入后提交 6 位码） */
+@Serializable
+data class TwoFaSetup(
+    val secret: String = "",
+    val otpauthUrl: String = "",
+)
+
+@Serializable
+data class TwoFaCodeRequest(
+    val code: String,
+    val password: String? = null,
+)
+
+@Serializable
+data class TwoFaPasswordRequest(val password: String)
+
+@Serializable
+data class TwoFaEnableResult(
+    val ok: Boolean = false,
+    val recoveryCodes: List<String> = emptyList(),
+)
+
+@Serializable
+data class TwoFaEmailCodeResult(
+    val ok: Boolean = false,
+    val cooldownSeconds: Int = 0,
+)
+
 /** 群成员（文档 §5.2） */
 @Serializable
 data class ConversationMemberDto(
@@ -226,6 +301,7 @@ data class ChatFrame(
     val msgType: String = "text",
     val replyToId: Long? = null,
     val mentions: List<Long>? = null,
+    val forwarded: Boolean? = null,
 )
 
 /** WS 上行 recall 帧 */

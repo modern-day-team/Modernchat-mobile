@@ -6,6 +6,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
@@ -32,6 +33,14 @@ class KRImageAdapter(private val context: Context) : IKRImageAdapter {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    /**
+     * 已鉴权网络图的解码位图缓存：列表滚动 / 同一图片多次渲染时命中，避免重复下载与解码。
+     * key = url + "#" + inSampleSize（不同缩放档位分开缓存），按字节数计量，上限 1/8 可用内存。
+     */
+    private val bitmapCache = object : LruCache<String, android.graphics.Bitmap>(cacheSizeBytes()) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap): Int = value.byteCount
+    }
 
     override fun fetchDrawable(
         imageLoadOption: HRImageLoadOption,
@@ -99,6 +108,7 @@ class KRImageAdapter(private val context: Context) : IKRImageAdapter {
                         return@use
                     }
                     val opts = BitmapFactory.Options()
+                    var cacheKey = "$url#1"
                     if (imageLoadOption.needResize && imageLoadOption.requestWidth > 0) {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -107,9 +117,16 @@ class KRImageAdapter(private val context: Context) : IKRImageAdapter {
                             sample *= 2
                         }
                         opts.inSampleSize = sample
+                        cacheKey = "$url#$sample"
+                    }
+                    val cached = bitmapCache.get(cacheKey)
+                    if (cached != null) {
+                        post { callback.invoke(BitmapDrawable(context.resources, cached)) }
+                        return@use
                     }
                     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                     if (bitmap != null) {
+                        bitmapCache.put(cacheKey, bitmap)
                         val drawable = BitmapDrawable(context.resources, bitmap)
                         post { callback.invoke(drawable) }
                     } else {
@@ -120,6 +137,11 @@ class KRImageAdapter(private val context: Context) : IKRImageAdapter {
                 post { callback.invoke(null) }
             }
         }.start()
+    }
+
+    private fun cacheSizeBytes(): Int {
+        val max = Runtime.getRuntime().maxMemory()
+        return (max / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun post(block: () -> Unit) {

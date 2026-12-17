@@ -1,5 +1,6 @@
 package com.modernchat.mobile.pages
 
+import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.MessageDto
 import com.modernchat.mobile.data.model.WsMessageFrame
 import com.modernchat.mobile.data.net.ApiClient
@@ -66,6 +67,11 @@ internal class ChatPage : Pager() {
     internal var showMembers by observable(false)
     internal var showMentionPicker by observable(false)
     internal var recording by observable(false)
+
+    /** 待转发的消息 + 转发目标会话选择器 */
+    internal var forwardTarget by observable<MessageDto?>(null)
+    internal var showForwardPicker by observable(false)
+    internal val forwardConvs by observableList<ConversationDto>()
     private val atUserIds = mutableListOf<Long>()
 
     internal val messages by observableList<MessageDto>()
@@ -297,6 +303,7 @@ internal class ChatPage : Pager() {
                     }
                     // 操作按钮
                     actionMenuItem("回复") { ctx.replyTarget = ctx.actionTarget; ctx.actionTarget = null }
+                    actionMenuItem("转发") { ctx.openForwardPicker() }
                     actionMenuItem("编辑") {
                         val target = ctx.actionTarget
                         if (target != null && !target.isPending() && target.msgType == "text" && target.senderId == ctx.myId) {
@@ -314,6 +321,105 @@ internal class ChatPage : Pager() {
                         ctx.actionTarget = null
                     }
                     actionMenuItem("取消", danger = false) { ctx.actionTarget = null }
+                }
+            }
+
+            // 转发目标会话选择器
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showForwardPicker)
+                }
+                event {
+                    click { ctx.showForwardPicker = false; ctx.forwardTarget = null }
+                }
+                View {
+                    attr {
+                        height(460f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    View {
+                        attr {
+                            flexDirectionRow()
+                            alignItemsCenter()
+                            marginBottom(12f)
+                        }
+                        Text {
+                            attr {
+                                text("转发到")
+                                fontSize(16f)
+                                fontWeightBold()
+                                color(McColor.text)
+                                flex(1f)
+                            }
+                        }
+                        Text {
+                            attr {
+                                text("关闭")
+                                fontSize(14f)
+                                color(McColor.primary)
+                            }
+                            event {
+                                click { ctx.showForwardPicker = false; ctx.forwardTarget = null }
+                            }
+                        }
+                    }
+                    List {
+                        attr {
+                            flex(1f)
+                        }
+                        vfor({ ctx.forwardConvs }) { conv ->
+                            View {
+                                attr {
+                                    height(60f)
+                                    flexDirectionRow()
+                                    alignItemsCenter()
+                                    borderRadius(12f)
+                                    marginBottom(6f)
+                                    paddingLeft(4f)
+                                }
+                                mcAvatar(colorFromHex(conv.displayColor()), conv.displayName(), 40f)
+                                View {
+                                    attr {
+                                        flex(1f)
+                                        flexDirectionColumn()
+                                        marginLeft(12f)
+                                    }
+                                    Text {
+                                        attr {
+                                            text(conv.displayName())
+                                            fontSize(15f)
+                                            color(McColor.text)
+                                            lines(1)
+                                            textOverFlowTail()
+                                        }
+                                    }
+                                    Text {
+                                        attr {
+                                            text(conv.previewText())
+                                            fontSize(12f)
+                                            color(McColor.textHint)
+                                            marginTop(3f)
+                                            lines(1)
+                                            textOverFlowTail()
+                                        }
+                                    }
+                                }
+                                event {
+                                    click { ctx.doForward(conv) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -533,6 +639,71 @@ internal class ChatPage : Pager() {
     internal fun doRecall(msg: MessageDto) {
         // 不本地乐观标记：等 recall 帧确认（超过时限等失败场景由服务端 error 帧提示）
         ChatRuntime.sendRecall(msg.id)
+    }
+
+    /** 打开转发目标选择器，并拉取可选会话列表 */
+    internal fun openForwardPicker() {
+        val target = actionTarget ?: return
+        actionTarget = null
+        if (target.isRecalled) {
+            notice = "已撤回的消息无法转发"
+            return
+        }
+        forwardTarget = target
+        showForwardPicker = true
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadConversations() }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        forwardConvs.diffUpdate(list)
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "load forward targets failed: ${e.message}")
+                    runOnKuikly { notice = "加载会话列表失败" }
+                }
+        }
+    }
+
+    /** 转发当前选中的消息到目标会话（保留原消息类型与内容） */
+    internal fun doForward(conv: ConversationDto) {
+        val msg = forwardTarget
+        showForwardPicker = false
+        forwardTarget = null
+        if (msg == null) return
+        val clientMsgId = newClientMsgId()
+        // 转发到当前会话时本地立即回显，避免等服务端帧
+        if (conv.id == convId) {
+            messages.diffUpdate(
+                messages.toList() + MessageDto(
+                    id = 0,
+                    conversationId = convId,
+                    senderId = myId,
+                    clientMsgId = clientMsgId,
+                    msgType = msg.msgType,
+                    content = msg.content,
+                    forwarded = true,
+                ),
+            )
+            scrollToBottom()
+        }
+        val ok = ChatRuntime.sendChat(
+            convId = conv.id,
+            content = msg.content,
+            clientMsgId = clientMsgId,
+            msgType = msg.msgType,
+            forwarded = true,
+        )
+        notice = if (ok) {
+            if (conv.id == convId) {
+                // 转发到当前会话：服务端 message 帧会回显
+                "已转发到本会话"
+            } else {
+                "已转发到「${conv.displayName()}」"
+            }
+        } else {
+            "转发失败，请重试"
+        }
     }
 
     internal fun doReaction(msg: MessageDto, emoji: String) {

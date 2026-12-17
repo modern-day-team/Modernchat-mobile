@@ -10,9 +10,19 @@ import com.modernchat.mobile.data.model.FriendRequestDto
 import com.modernchat.mobile.data.model.HandleFriendRequest
 import com.modernchat.mobile.data.model.LoginRequest
 import com.modernchat.mobile.data.model.LoginResponse
+import com.modernchat.mobile.data.model.MeUpdateRequest
 import com.modernchat.mobile.data.model.MessagePage
 import com.modernchat.mobile.data.model.ReadRequest
+import com.modernchat.mobile.data.model.SearchHitDto
+import com.modernchat.mobile.data.model.SessionViewDto
+import com.modernchat.mobile.data.model.SessionsResponse
 import com.modernchat.mobile.data.model.SimpleOk
+import com.modernchat.mobile.data.model.TwoFaCodeRequest
+import com.modernchat.mobile.data.model.TwoFaEmailCodeResult
+import com.modernchat.mobile.data.model.TwoFaEnableResult
+import com.modernchat.mobile.data.model.TwoFaPasswordRequest
+import com.modernchat.mobile.data.model.TwoFaSetup
+import com.modernchat.mobile.data.model.TwoFaStatus
 import com.modernchat.mobile.data.model.UploadDto
 import com.modernchat.mobile.data.model.UserDto
 import io.ktor.client.HttpClient
@@ -129,6 +139,80 @@ object ApiClient {
         }.decodeOrThrow()
     }
 
+    /** 更新本人资料（昵称/头像） */
+    suspend fun updateMe(baseUrl: String, token: String, nickname: String? = null, avatar: String? = null): UserDto {
+        val response = http.patch("${base(baseUrl)}/api/me") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(MeUpdateRequest(nickname = nickname, avatar = avatar))
+        }
+        return response.decodeOrThrow()
+    }
+
+    /** 登录设备列表 */
+    suspend fun sessions(baseUrl: String, token: String): List<SessionViewDto> {
+        val response = http.get("${base(baseUrl)}/api/me/sessions") {
+            bearer(token)
+        }
+        return response.decodeOrThrow<SessionsResponse>().sessions
+    }
+
+    /** 撤销指定设备会话 */
+    suspend fun deleteSession(baseUrl: String, token: String, id: Long) {
+        val response = http.delete("${base(baseUrl)}/api/me/sessions/$id") {
+            bearer(token)
+        }
+        response.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 两步验证状态 */
+    suspend fun twofaStatus(baseUrl: String, token: String): TwoFaStatus {
+        return http.get("${base(baseUrl)}/api/me/2fa") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
+    /** TOTP 初始化：返回密钥与 otpauth URL（尚未启用） */
+    suspend fun twofaTotpSetup(baseUrl: String, token: String): TwoFaSetup {
+        return http.post("${base(baseUrl)}/api/me/2fa/totp/setup") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
+    /** 提交 6 位验证器码开启 TOTP，返回一次性恢复码 */
+    suspend fun twofaTotpEnable(baseUrl: String, token: String, code: String, password: String? = null): TwoFaEnableResult {
+        return http.post("${base(baseUrl)}/api/me/2fa/totp/enable") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(TwoFaCodeRequest(code, password))
+        }.decodeOrThrow()
+    }
+
+    /** 向本人邮箱发送开启验证码 */
+    suspend fun twofaEmailCode(baseUrl: String, token: String): TwoFaEmailCodeResult {
+        return http.post("${base(baseUrl)}/api/me/2fa/email/code") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
+    /** 提交邮箱验证码开启两步验证 */
+    suspend fun twofaEmailEnable(baseUrl: String, token: String, code: String, password: String? = null): TwoFaEnableResult {
+        return http.post("${base(baseUrl)}/api/me/2fa/email/enable") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(TwoFaCodeRequest(code, password))
+        }.decodeOrThrow()
+    }
+
+    /** 关闭两步验证（需密码再认证） */
+    suspend fun twofaDisable(baseUrl: String, token: String, password: String) {
+        http.post("${base(baseUrl)}/api/me/2fa/disable") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(TwoFaPasswordRequest(password))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
     /**
      * 拉历史消息：不带 beforeId 取最新一页（降序），带 beforeId 取更早一页。
      */
@@ -225,6 +309,21 @@ object ApiClient {
         return http.get("${base(baseUrl)}/api/users/search") {
             bearer(token)
             parameter("kw", kw)
+        }.decodeOrThrow()
+    }
+
+    suspend fun searchMessages(
+        baseUrl: String,
+        token: String,
+        kw: String,
+        convId: Long? = null,
+        limit: Int = 20,
+    ): List<SearchHitDto> {
+        return http.get("${base(baseUrl)}/api/search/messages") {
+            bearer(token)
+            parameter("kw", kw)
+            convId?.let { parameter("convId", it) }
+            parameter("limit", limit)
         }.decodeOrThrow()
     }
 
