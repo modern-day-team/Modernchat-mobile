@@ -51,6 +51,7 @@ data class ConversationDto(
     val muted: Boolean = false,
     val archived: Boolean = false,
     val muteAll: Boolean = false,
+    val e2eeEnabled: Boolean = false,
     /** 真实后端是布尔（@ 未读标记），不是计数 */
     val mentionUnread: Boolean = false,
     val announcement: String = "",
@@ -75,6 +76,9 @@ data class ConversationDto(
             "audio" -> "[语音]"
             "video" -> "[视频]"
             "sticker" -> "[表情]"
+            "file" -> "[文件]"
+            "chatcard" -> "[聊天记录]"
+            "encrypted" -> "[加密消息]"
             "recalled" -> "消息已撤回"
             else -> lastMessagePreview
         }
@@ -100,6 +104,14 @@ data class MessageDto(
     val reactions: List<ReactionViewDto> = emptyList(),
     val deliveredAt: String? = null,
     val adminDeletedAt: String? = null,
+    /** Agent 消息（服务端 senderKind=agent / E2EE 端侧 Agent 信封解码后） */
+    val senderKind: String = "user",
+    val senderAgentId: Long? = null,
+    val senderAgentName: String = "",
+    val senderAgentAvatarColor: String = "",
+    /** E2EE 密文异步解密中 / 解密失败（仅本地状态，不落缓存） */
+    @kotlinx.serialization.Transient val decrypting: Boolean = false,
+    @kotlinx.serialization.Transient val decryptFailed: Boolean = false,
     @SerialName("createdAt") val createdAt: String = "",
 ) {
     /** 本地乐观消息：还没有服务端 id */
@@ -272,11 +284,14 @@ data class ConversationMemberDto(
     val user: UserDto = UserDto(id = 0),
 )
 
-/** WS 下行 message 帧（字段名与 MessageDto 不同：convId / from） */
+/** WS 下行 message 帧（字段名与 MessageDto 不同：convId / from）；from.kind=agent 为 Agent 回复 */
 @Serializable
 data class WsFrom(
     val id: Long = 0,
     val nickname: String = "",
+    val kind: String = "",
+    val agentId: Long = 0,
+    val avatarColor: String = "",
 )
 
 @Serializable
@@ -287,7 +302,10 @@ data class WsMessageFrame(
     val content: String = "",
     val msgType: String = "text",
     val clientMsgId: String = "",
+    val replyToId: Long? = null,
     val replyTo: ReplyToDto? = null,
+    val mentions: List<Long> = emptyList(),
+    val forwarded: Boolean = false,
     val createdAt: String = "",
 )
 
@@ -345,4 +363,30 @@ data class ReadFrame(
     val type: String = "read",
     val convId: Long,
     val upToId: Long,
+)
+
+/** 登录期 2FA 校验/发码请求（免鉴权，靠 ticket） */
+@Serializable
+data class TwofaLoginVerifyRequest(
+    val ticket: String,
+    val code: String,
+)
+
+@Serializable
+data class TwofaLoginEmailRequest(
+    val ticket: String,
+)
+
+/** GET /api/e2ee/conversations/:id/key（服务端托管会话密钥） */
+@Serializable
+data class E2eeKeyDto(
+    val enabled: Boolean = false,
+    /** base64url 32 字节会话密钥（enabled 时服务端解封/生成下发） */
+    val key: String = "",
+    val found: Boolean = false,
+)
+
+@Serializable
+data class E2eeProtectedUrlsRequest(
+    val urls: List<String>,
 )

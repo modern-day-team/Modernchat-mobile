@@ -53,5 +53,11 @@ jobs:
       - name: Gradle 缓存与包装器校验
         uses: gradle/actions/setup-gradle@v4
 
+      - name: 跨端契约金样本指纹校验
+        run: (cd test/fixtures/contracts && sha256sum -c ws_frames.sha256)
+
+      - name: 共享模块单测（含契约帧 / E2EE 加解密 / 2FA 解析）
+        run: ./gradlew :shared:testDebugUnitTest --no-daemon --stacktrace
+
       - name: 编译 Debug APK（同时编译 shared 与 Kuikly KSP 页面注册）
         run: ./gradlew :androidApp:assembleDebug --no-daemon --stacktrace

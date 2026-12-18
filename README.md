@@ -8,7 +8,8 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 
 | 功能 | 说明 |
 | --- | --- |
-| 登录 / 退出 | `POST /api/auth/login`，Bearer JWT；token + 用户信息落 SharedPreferences，重启免登录；401 / `kicked` 自动回登录页 |
+| 登录 / 退出 | `POST /api/auth/login`，Bearer JWT；**开启 2FA 的账号进入第二因子表单**（TOTP / 邮箱验证码 / 恢复码，`POST /api/auth/2fa/verify`）；token + 用户信息落 SharedPreferences，重启免登录；401 / `kicked` / 鉴权类 `error` 帧自动回登录页 |
+| 端到端加密（E2EE） | 主仓库默认开启并由服务端托管会话密钥：`GET /api/e2ee/conversations/:id/key` 取 `key`，Android 端 AES-256-GCM 加解密 `enc1.` 信封（与主仓库同口径）；密文异步解密、解密失败显示占位、加密失败不发明文、加密媒体上报 `protected-urls`、`e2ee_state` 帧同步；SQLite 缓存只存密文原文 |
 | 主界面（微信式） | 底部四 Tab：**微信 / 通讯录 / 发现 / 我**，内容区绝对叠放切换；微信 Tab 标题与角标显示总未读，通讯录 Tab 角标显示待处理好友申请，Tab 带选中指示条 |
 | 本地缓存（SQLite） | 会话快照 + 每个会话最近 200 条消息落 SQLite（`modernchat_cache.db`）：冷启动先展示缓存再拉网络，断网仍可翻历史；退出登录清空。Android 用 `SQLiteOpenHelper`，H5 目前内存兜底 |
 | 会话列表 | `GET /api/conversations`，头像/昵称/最后消息预览/时间/未读数；WS 收到 `message`、`conv_change`、`read` 自动刷新 |
@@ -29,9 +30,18 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 转发 | 长按消息 → 转发 → 会话选择器（含归档会话）；`chat` 帧带 `forwarded:true`，保留原消息类型与内容，同会话转发本地即时回显 |
 | 账号 | 昵称修改、**头像上传**（原生相册选图 → 上传 → `PATCH /api/me`）、登录设备列表与撤销、**两步验证**（验证器 App TOTP 开启/校验 6 位码/展示一次性恢复码 / 邮箱验证码开启 / 密码再认证关闭） |
 | 已读上报 | WS `read` 帧 + **`PUT /api/conversations/:id/read-cursor`**（文档规范端点，POST /read 已废弃） |
-| WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 停止重连并清登录态 |
+| WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 与鉴权类 `error` 帧停止重连并清登录态 |
+| Agent 兼容 | `message` 帧 `from.kind=agent` 与 E2EE 端侧 Agent 信封还原为 `Agent · 昵称` 气泡；`agent_*` 流式帧暂忽略 |
 
-未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、二维码登录（扫码确认端）、合并转发（chatcard）、iOS / H5 / 鸿蒙宿主。
+未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、二维码登录（扫码确认端）、合并转发（chatcard）、iOS / H5 / 鸿蒙宿主；H5 端 E2EE 加解密暂未实现（显示「无法解密的加密消息」占位）。
+
+## 跨端契约自检
+
+`test/fixtures/contracts/ws_frames.json` 与 `ws_frames.sha256` 来自 `Modernchat-new/contracts`（2026-12-15 版，指纹 `726df610…`），按该目录 `README.md` 的流程与主仓金样本同步。`shared/src/androidUnitTest/kotlin/com/modernchat/mobile/ContractFramesTest.kt` 校验指纹与 `agent.*` / `e2ee_state` / `message_agent` 帧口径；`E2eeCryptoAndroidTest.kt` 用主仓库同口径 WebCrypto 固定向量验证 Android 加解密互通。本地运行：
+
+```powershell
+.\gradlew.bat :shared:testDebugUnitTest
+```
 
 ## 技术栈与版本
 

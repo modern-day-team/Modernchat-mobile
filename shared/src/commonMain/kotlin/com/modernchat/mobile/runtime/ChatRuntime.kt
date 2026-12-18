@@ -1,11 +1,15 @@
 package com.modernchat.mobile.runtime
 
 import com.modernchat.mobile.config.AppConfig
+import com.modernchat.mobile.data.crypto.E2eeCodec
+import com.modernchat.mobile.data.crypto.E2eeCrypto
 import com.modernchat.mobile.data.model.ChatFrame
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.EditFrame
 import com.modernchat.mobile.data.model.FriendItemDto
 import com.modernchat.mobile.data.model.FriendRequestDto
+import com.modernchat.mobile.data.model.LoginOutcome
+import com.modernchat.mobile.data.model.MessageDto
 import com.modernchat.mobile.data.model.MessagePage
 import com.modernchat.mobile.data.model.ReactionFrame
 import com.modernchat.mobile.data.model.ReadFrame
@@ -21,7 +25,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
+
+/** E2EE 解密结果（端侧 Agent 信封会标记 isAgent 并带上 Agent 身份字段）。 */
+data class DecryptedContent(
+    val text: String,
+    val isAgent: Boolean = false,
+    val agentId: Long = 0L,
+    val agentName: String = "",
+    val agentColor: String = "",
+)
 
 /**
  * 全局会话运行时：持有登录态、网络与 WebSocket 连接，页面只做渲染与状态订阅。
@@ -40,6 +55,12 @@ object ChatRuntime {
     private val connectionListeners = mutableListOf<(Boolean) -> Unit>()
     private val expiredListeners = mutableListOf<(String) -> Unit>()
 
+    // ---- E2EE 会话状态（内存态，不落盘；会话密钥由服务端托管下发）----
+    private val e2eeMutex = Mutex()
+    private val e2eeKeys = mutableMapOf<Long, ByteArray>()
+    private val e2eeKnown = mutableMapOf<Long, Boolean>()
+    private val protectedUrls = mutableSetOf<String>()
+
     private val socket = ChatSocket(
         scope = scope,
         onFrame = { frame -> frameListeners.toList().forEach { it(frame) } },
@@ -54,13 +75,29 @@ object ChatRuntime {
 
     // ---- 登录态 ----
 
-    suspend fun login(baseUrl: String, username: String, password: String): UserDto {
-        val result = ApiClient.login(baseUrl, username, password)
+    /** 密码登录：成功直接落登录态；返回 TwofaRequired 时需继续第二因子校验。 */
+    suspend fun login(baseUrl: String, username: String, password: String): LoginOutcome {
+        val outcome = ApiClient.login(baseUrl, username, password)
+        if (outcome is LoginOutcome.Success) {
+            this.baseUrl = baseUrl.trimEnd('/')
+            token = outcome.token
+            me = outcome.user
+        }
+        return outcome
+    }
+
+    /** 登录第二因子校验成功：签发 token 并落登录态。 */
+    suspend fun verifyTwofaLogin(baseUrl: String, ticket: String, code: String): UserDto {
+        val result = ApiClient.twofaVerifyLogin(baseUrl, ticket, code)
         this.baseUrl = baseUrl.trimEnd('/')
         token = result.token
         me = result.user
         return result.user
     }
+
+    /** 登录期邮箱验证码（method=email 时可用）。 */
+    suspend fun sendTwofaLoginEmail(baseUrl: String, ticket: String) =
+        ApiClient.twofaEmailCodeLogin(baseUrl, ticket)
 
     fun restore(baseUrl: String, token: String, user: UserDto?) {
         this.baseUrl = baseUrl.trimEnd('/')
@@ -81,6 +118,9 @@ object ChatRuntime {
         disconnect()
         token = ""
         me = null
+        e2eeKeys.clear()
+        e2eeKnown.clear()
+        protectedUrls.clear()
     }
 
     /** 调用服务端 logout（免鉴权）后清本地登录态 */
@@ -94,6 +134,120 @@ object ChatRuntime {
         // 这里跑在 WS 线程上，页面订阅者内部自行切回 Kuikly 线程
         clearSession()
         expiredListeners.toList().forEach { it(reason) }
+    }
+
+    // ---- E2EE ----
+
+    /** e2ee_state 帧 / 本地发现同步会话开关（保留已缓存密钥以便解密历史密文）。 */
+    fun applyE2eeState(convId: Long, enabled: Boolean) {
+        e2eeKnown[convId] = enabled
+    }
+
+    /** 确保已拿到会话托管密钥；明文会话返回 false。 */
+    suspend fun ensureE2eeKey(convId: Long): Boolean {
+        val cached: Boolean? = e2eeMutex.withLock {
+            when {
+                e2eeKeys.containsKey(convId) -> true
+                e2eeKnown[convId] == false -> false
+                else -> null
+            }
+        }
+        if (cached != null) return cached
+        val info = runCatching { ApiClient.convE2eeKey(baseUrl, token, convId) }.getOrNull() ?: return false
+        return e2eeMutex.withLock {
+            e2eeKnown[convId] = info.enabled
+            if (info.enabled && info.key.isNotBlank()) {
+                val key = runCatching { E2eeCodec.parseKey(info.key) }.getOrNull()
+                if (key != null) e2eeKeys[convId] = key
+            }
+            e2eeKnown[convId] == true && e2eeKeys.containsKey(convId)
+        }
+    }
+
+    /** 发送前封装：E2EE 会话必须取到密钥并加密；加密失败返回 null（调用方不得降级明文）。 */
+    suspend fun wireContent(convId: Long, content: String, purpose: String): String? {
+        if (E2eeCodec.isEncrypted(content)) return content
+        val ok = ensureE2eeKey(convId)
+        val (known, key) = e2eeMutex.withLock { e2eeKnown[convId] to e2eeKeys[convId] }
+        if (ok && known != false && key != null) {
+            return runCatching { E2eeCrypto.encrypt(content, key, convId, purpose) }.getOrNull()
+        }
+        if (known == true) return null
+        return content
+    }
+
+    /** 解密单条密文；非密文原样返回；密钥缺失或认证失败返回 null。 */
+    suspend fun decryptForDisplay(convId: Long, content: String, purpose: String = "msg"): DecryptedContent? {
+        if (!E2eeCodec.isEncrypted(content)) return DecryptedContent(content)
+        if (!ensureE2eeKey(convId)) return null
+        val key = e2eeMutex.withLock { e2eeKeys[convId] } ?: return null
+        val plain = runCatching { E2eeCrypto.decrypt(content, key, convId, purpose) }.getOrNull() ?: return null
+        val env = E2eeCodec.decodeAgentEnvelope(plain)
+        return if (env != null) {
+            DecryptedContent(
+                text = env.text,
+                isAgent = true,
+                agentId = env.agent.id,
+                agentName = env.agent.name,
+                agentColor = env.agent.color,
+            )
+        } else {
+            DecryptedContent(plain)
+        }
+    }
+
+    /** 解密一页消息（历史/缓存）；失败标记占位，绝不把 enc1. 当明文或媒体地址。 */
+    suspend fun decryptMessageList(convId: Long, list: List<MessageDto>): List<MessageDto> {
+        if (list.none { E2eeCodec.isEncrypted(it.content) }) return list
+        return list.map { m ->
+            if (!E2eeCodec.isEncrypted(m.content)) {
+                m
+            } else {
+                val plain = decryptForDisplay(convId, m.content, "msg")
+                if (plain == null) {
+                    m.copy(content = "", decrypting = false, decryptFailed = true)
+                } else {
+                    applyDecrypted(m, plain)
+                }
+            }
+        }
+    }
+
+    private suspend fun applyDecrypted(msg: MessageDto, plain: DecryptedContent): MessageDto {
+        val next = if (plain.isAgent) {
+            msg.copy(
+                content = plain.text,
+                senderKind = "agent",
+                senderId = 0L,
+                senderAgentId = plain.agentId.takeIf { it > 0 },
+                senderAgentName = plain.agentName,
+                senderAgentAvatarColor = plain.agentColor,
+                decrypting = false,
+                decryptFailed = false,
+            )
+        } else {
+            msg.copy(content = plain.text, decrypting = false, decryptFailed = false)
+        }
+        if (next.msgType != "text" && next.msgType != "chatcard") {
+            protectUrl(msg.conversationId, next.content)
+        }
+        return next
+    }
+
+    /** 上报加密会话引用的媒体地址，防孤儿 GC 误删（去重，失败静默）。 */
+    suspend fun protectUrl(convId: Long, url: String) {
+        if (convId <= 0 || !url.startsWith("/uploads/")) return
+        val key = "$convId:$url"
+        val shouldReport = e2eeMutex.withLock {
+            if (protectedUrls.contains(key)) {
+                false
+            } else {
+                protectedUrls.add(key)
+                true
+            }
+        }
+        if (!shouldReport) return
+        runCatching { ApiClient.protectE2eeUrls(baseUrl, token, convId, listOf(url)) }
     }
 
     // ---- REST ----
@@ -130,9 +284,9 @@ object ChatRuntime {
 
     // ---- WS ----
 
-    fun sendChat(
+    private fun sendChatWire(
         convId: Long,
-        content: String,
+        wireContent: String,
         clientMsgId: String,
         msgType: String = "text",
         replyToId: Long? = null,
@@ -144,24 +298,42 @@ object ChatRuntime {
             ChatFrame(
                 convId = convId,
                 clientMsgId = clientMsgId,
-                content = content,
+                content = wireContent,
                 msgType = msgType,
                 replyToId = replyToId,
                 mentions = mentions,
                 forwarded = forwarded,
             ),
         )
-        if (!socket.send(frame)) return false
-        // 本地先记录已读位置，服务端广播的 read 帧会再校正一次
-        return true
+        return socket.send(frame)
+    }
+
+    /** 发送消息：E2EE 会话先加密再发；加密失败返回 false 且不发送明文。 */
+    suspend fun sendChatAwait(
+        convId: Long,
+        content: String,
+        clientMsgId: String,
+        msgType: String = "text",
+        replyToId: Long? = null,
+        mentions: List<Long>? = null,
+        forwarded: Boolean? = null,
+    ): Boolean {
+        val wire = wireContent(convId, content, "msg") ?: return false
+        val sent = sendChatWire(convId, wire, clientMsgId, msgType, replyToId, mentions, forwarded)
+        if (sent && E2eeCodec.isEncrypted(wire) && msgType != "text" && msgType != "chatcard") {
+            protectUrl(convId, content)
+        }
+        return sent
     }
 
     fun sendRecall(messageId: Long) {
         socket.send(ApiClient.json.encodeToString(RecallFrame.serializer(), RecallFrame(messageId = messageId)))
     }
 
-    fun sendEdit(messageId: Long, content: String) {
-        socket.send(ApiClient.json.encodeToString(EditFrame.serializer(), EditFrame(messageId = messageId, content = content)))
+    /** 编辑消息：E2EE 会话按 purpose=edit 重新加密（AAD 隔离编辑帧）。 */
+    suspend fun sendEditAwait(convId: Long, messageId: Long, content: String): Boolean {
+        val wire = wireContent(convId, content, "edit") ?: return false
+        return socket.send(ApiClient.json.encodeToString(EditFrame.serializer(), EditFrame(messageId = messageId, content = wire)))
     }
 
     fun sendReaction(messageId: Long, emoji: String, set: Boolean) {

@@ -5,9 +5,13 @@ import com.modernchat.mobile.data.model.ApplyFriendRequest
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.ConversationMemberDto
 import com.modernchat.mobile.data.model.ConversationPrefsRequest
+import com.modernchat.mobile.data.model.E2eeKeyDto
+import com.modernchat.mobile.data.model.E2eeProtectedUrlsRequest
 import com.modernchat.mobile.data.model.FriendItemDto
 import com.modernchat.mobile.data.model.FriendRequestDto
 import com.modernchat.mobile.data.model.HandleFriendRequest
+import com.modernchat.mobile.data.model.LoginOutcome
+import com.modernchat.mobile.data.model.LoginPayloadParser
 import com.modernchat.mobile.data.model.LoginRequest
 import com.modernchat.mobile.data.model.LoginResponse
 import com.modernchat.mobile.data.model.MeUpdateRequest
@@ -20,6 +24,8 @@ import com.modernchat.mobile.data.model.SimpleOk
 import com.modernchat.mobile.data.model.TwoFaCodeRequest
 import com.modernchat.mobile.data.model.TwoFaEmailCodeResult
 import com.modernchat.mobile.data.model.TwoFaEnableResult
+import com.modernchat.mobile.data.model.TwofaLoginEmailRequest
+import com.modernchat.mobile.data.model.TwofaLoginVerifyRequest
 import com.modernchat.mobile.data.model.TwoFaPasswordRequest
 import com.modernchat.mobile.data.model.TwoFaSetup
 import com.modernchat.mobile.data.model.TwoFaStatus
@@ -85,10 +91,37 @@ object ApiClient {
 
     private fun base(baseUrl: String): String = baseUrl.trimEnd('/')
 
-    suspend fun login(baseUrl: String, username: String, password: String): LoginResponse {
+    /** 密码登录：成功返回 token+user，账号开启 2FA 时返回一次性票据待第二因子校验。 */
+    suspend fun login(baseUrl: String, username: String, password: String): LoginOutcome {
         val response = http.post("${base(baseUrl)}/api/auth/login") {
             contentType(ContentType.Application.Json)
             setBody(LoginRequest(username = username, password = password))
+        }
+        response.throwIfFailed()
+        val text = response.bodyAsText()
+        return try {
+            LoginPayloadParser.parse(json, text)
+        } catch (e: ApiException) {
+            throw e
+        } catch (_: Throwable) {
+            throw ApiException(response.status.value, "登录响应解析失败")
+        }
+    }
+
+    /** 登录第二因子校验：{ticket, code} → {token, user}（每票据 5 次校验额度） */
+    suspend fun twofaVerifyLogin(baseUrl: String, ticket: String, code: String): LoginResponse {
+        val response = http.post("${base(baseUrl)}/api/auth/2fa/verify") {
+            contentType(ContentType.Application.Json)
+            setBody(TwofaLoginVerifyRequest(ticket = ticket, code = code))
+        }
+        return response.decodeOrThrow()
+    }
+
+    /** 登录期邮箱验证码（method=email）：{ticket} → {ok, cooldownSeconds}；不消耗校验次数 */
+    suspend fun twofaEmailCodeLogin(baseUrl: String, ticket: String): TwoFaEmailCodeResult {
+        val response = http.post("${base(baseUrl)}/api/auth/2fa/email-code") {
+            contentType(ContentType.Application.Json)
+            setBody(TwofaLoginEmailRequest(ticket = ticket))
         }
         return response.decodeOrThrow()
     }
@@ -243,6 +276,24 @@ object ApiClient {
         response.decodeOrThrow<SimpleOk>()
     }
 
+    // ---- E2EE（主仓库默认开启 + 服务端托管会话密钥）----
+
+    /** 取会话 E2EE 开关与托管会话密钥（base64url 32 字节）。 */
+    suspend fun convE2eeKey(baseUrl: String, token: String, convId: Long): E2eeKeyDto {
+        return http.get("${base(baseUrl)}/api/e2ee/conversations/$convId/key") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
+    /** 上报加密会话引用的 /uploads 附件地址，避免孤儿文件 GC 误删。 */
+    suspend fun protectE2eeUrls(baseUrl: String, token: String, convId: Long, urls: List<String>) {
+        http.put("${base(baseUrl)}/api/e2ee/conversations/$convId/protected-urls") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(E2eeProtectedUrlsRequest(urls))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
     /** 媒体上传（multipart，字段名 file），返回本站存储 URL。 */
     suspend fun upload(
         baseUrl: String,
@@ -335,9 +386,12 @@ object ApiClient {
     }
 
     private suspend inline fun <reified T> HttpResponse.decodeOrThrow(): T {
-        if (status.isSuccess()) {
-            return body()
-        }
+        throwIfFailed()
+        return body()
+    }
+
+    private suspend fun HttpResponse.throwIfFailed() {
+        if (status.isSuccess()) return
         val text = runCatching { bodyAsText() }.getOrElse { "" }
         val message = runCatching {
             json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content

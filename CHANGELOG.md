@@ -7,6 +7,14 @@
 
 ### 新增
 - 同步核心仓库工程治理模式：CI（版本一致性 + Gradle 编译）、AI PR 审查门禁与自动合并、合并授权、Issue / PR 模板、贡献指南与安全政策。
+- **登录期两步验证（2FA）**：密码登录返回 `{twofa:true,ticket,method}` 时进入第二因子表单（TOTP 6 位码 / 邮箱验证码 / 8 位恢复码），`POST /api/auth/2fa/verify` 换登录态；邮箱方式可点「发送邮箱验证码」（60s 冷却、在途防重入、票据失效自动返回重登），修复开启 2FA 的账号在移动端无法重新登录（自锁）的问题。
+- **E2EE 兼容（主仓库默认开启 + 服务端托管会话密钥）**：经 `GET /api/e2ee/conversations/:id/key` 取托管密钥，Android 端用 AES-256-GCM（`javax.crypto`，`enc1.` 信封 + AAD `mc-e2ee|<convId>|<purpose>`）收发与主仓库同口径互通；历史/缓存/入站/编辑密文全部异步解密，解密中与失败显示占位（不把 `enc1.` 当明文或媒体地址）；发送前加密，加密失败不降级明文；加密媒体地址上报 `protected-urls` 防 GC；`e2ee_state` 帧同步开关；会话列表 `encrypted` 预览显示「[加密消息]」；本地 SQLite 缓存只落密文原文（明文不落盘）
+- **Agent 消息兼容**：`message` 帧 `from.kind=agent` 与历史 `senderKind/senderAgent*` 字段保留并在气泡标注 `Agent · 昵称`；E2EE 端侧 Agent 信封（`{v:1,kind:"agent",agent,text}`）解密后还原为 Agent 气泡；`agent_*` 流式帧安全忽略
+- **跨端契约自检**：新增 `test/fixtures/contracts/ws_frames.json` 与 `ws_frames.sha256`（同步主仓库 2026-12-15 版金样本，指纹 `726df610…`）、`shared/src/androidUnitTest/.../ContractFramesTest.kt`（校验指纹与 `agent.*`/`e2ee_state`/`message_agent` 帧）；CI 增加 `:shared:testDebugUnitTest` 与 `sha256sum -c` 契约校验
+
+### 修复
+- **WS 鉴权错误不再无限重连**：`ChatSocket` 识别鉴权类 `error` 帧（登录失效 / 账号封禁 / 未登录等）与握手 401，停止重连并清登录态回登录页；普通业务错误仍透传页面提示。
+- **消息发送异步化**：文本/图片/语音/转发/重试/编辑统一经 `sendChatAwait` / `sendEditAwait` 先封装再发；自己消息回显保留本地明文，避免闪现密文。
 
 ## [1.0.0] - 2026-12-18
 

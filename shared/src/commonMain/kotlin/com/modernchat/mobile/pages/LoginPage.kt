@@ -1,6 +1,7 @@
 package com.modernchat.mobile.pages
 
 import com.modernchat.mobile.config.AppConfig
+import com.modernchat.mobile.data.model.LoginOutcome
 import com.modernchat.mobile.data.model.UserDto
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.data.net.ApiException
@@ -19,12 +20,15 @@ import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
 import com.tencent.kuikly.core.pager.Pager
 import com.tencent.kuikly.core.reactive.handler.observable
+import com.tencent.kuikly.core.timer.setTimeout
 import com.tencent.kuikly.core.views.Input
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
 
 /**
- * 登录页（用户名密码；二维码确认端与 2FA 后续补）。
+ * 登录页：用户名密码 + 登录期两步验证（TOTP / 邮箱验证码 / 恢复码）。
+ * 账号开启 2FA 时主仓库只返回 {twofa:true, ticket, method}，需第二步校验换 token。
+ * 二维码确认端暂由 Web/其它入口承担（见主仓库 docs/ops/客户端接入指南.md）。
  *
  * 注意：Kuikly 的 body() 只在页面创建时执行一次，动态内容必须写在 attr{} 里，
  * 才能通过 observable 绑定触发局部更新。
@@ -37,6 +41,15 @@ internal class LoginPage : Pager() {
     internal var password by observable("")
     internal var loggingIn by observable(false)
     internal var error by observable("")
+
+    // 第二因子登录态
+    internal var twofaStep by observable(false)
+    internal var twofaMethod by observable("app")
+    internal var twofaCode by observable("")
+    internal var verifying by observable(false)
+    internal var sendingEmail by observable(false)
+    internal var cooldown by observable(0)
+    private var twofaTicket = ""
 
     override fun created() {
         super.created()
@@ -110,49 +123,134 @@ internal class LoginPage : Pager() {
                         boxShadow(McColor.shadowCard)
                         padding(24f)
                     }
-                    Text {
-                        attr {
-                            text("欢迎回来")
-                            fontSize(18f)
-                            fontWeightBold()
-                            color(McColor.text)
-                        }
-                    }
-                    Text {
-                        attr {
-                            text("登录你的账号以继续")
-                            fontSize(12f)
-                            color(McColor.textSub)
-                            marginTop(4f)
-                            marginBottom(20f)
-                        }
-                    }
-                    loginInput("服务器地址，默认 ${AppConfig.DEFAULT_BASE_URL}") { ctx.updateServer(it) }
-                    loginInput("账号") { ctx.username = it }
-                    loginInput("密码", isPassword = true) { ctx.password = it }
 
-                    // 错误提示：靠 attr 绑定空/非空来显隐，避免 body 级别的条件分支
-                    Text {
+                    // 账号密码表单（两步验证时隐藏，避免与第二因子表单同时可交互）
+                    View {
                         attr {
-                            text(ctx.error.ifEmpty { " " })
-                            fontSize(13f)
-                            color(McColor.danger)
-                            marginBottom(8f)
-                            opacity(if (ctx.error.isEmpty()) 0f else 1f)
+                            flexDirectionColumn()
+                            visibility(!ctx.twofaStep)
+                        }
+                        Text {
+                            attr {
+                                text("欢迎回来")
+                                fontSize(18f)
+                                fontWeightBold()
+                                color(McColor.text)
+                            }
+                        }
+                        Text {
+                            attr {
+                                text("登录你的账号以继续")
+                                fontSize(12f)
+                                color(McColor.textSub)
+                                marginTop(4f)
+                                marginBottom(20f)
+                            }
+                        }
+                        loginInput("服务器地址，默认 ${AppConfig.DEFAULT_BASE_URL}") { ctx.updateServer(it) }
+                        loginInput("账号") { ctx.username = it }
+                        loginInput("密码", isPassword = true) { ctx.password = it }
+
+                        Text {
+                            attr {
+                                text(ctx.error.ifEmpty { " " })
+                                fontSize(13f)
+                                color(McColor.danger)
+                                marginBottom(8f)
+                                opacity(if (ctx.error.isEmpty()) 0f else 1f)
+                            }
+                        }
+
+                        mcPrimaryButton(
+                            text = if (ctx.loggingIn) "登录中…" else "登录",
+                            enabled = !ctx.loggingIn,
+                            onClick = { ctx.doLogin() },
+                        )
+                        Text {
+                            attr {
+                                text("服务器 · ${ctx.baseUrl}")
+                                fontSize(11f)
+                                color(McColor.textHint)
+                                marginTop(12f)
+                            }
                         }
                     }
 
-                    mcPrimaryButton(
-                        text = if (ctx.loggingIn) "登录中…" else "登录",
-                        enabled = !ctx.loggingIn,
-                        onClick = { ctx.doLogin() },
-                    )
-                    Text {
+                    // 第二因子表单
+                    View {
                         attr {
-                            text("服务器 · ${ctx.baseUrl}")
-                            fontSize(11f)
-                            color(McColor.textHint)
-                            marginTop(12f)
+                            flexDirectionColumn()
+                            visibility(ctx.twofaStep)
+                        }
+                        Text {
+                            attr {
+                                text("两步验证")
+                                fontSize(18f)
+                                fontWeightBold()
+                                color(McColor.text)
+                            }
+                        }
+                        Text {
+                            attr {
+                                text(
+                                    if (ctx.twofaMethod == "email") {
+                                        "请输入邮箱验证码，或点击下方发送验证码"
+                                    } else {
+                                        "请输入验证器 6 位验证码或 8 位恢复码"
+                                    }
+                                )
+                                fontSize(12f)
+                                color(McColor.textSub)
+                                marginTop(4f)
+                                marginBottom(16f)
+                            }
+                        }
+                        loginInput("6 位验证码或 8 位恢复码") { ctx.twofaCode = it }
+
+                        Text {
+                            attr {
+                                text(ctx.error.ifEmpty { " " })
+                                fontSize(13f)
+                                color(McColor.danger)
+                                marginBottom(8f)
+                                opacity(if (ctx.error.isEmpty()) 0f else 1f)
+                            }
+                        }
+
+                        mcPrimaryButton(
+                            text = if (ctx.verifying) "验证中…" else "验证",
+                            enabled = !ctx.verifying,
+                            onClick = { ctx.doVerifyTwofa() },
+                        )
+
+                        Text {
+                            attr {
+                                text(
+                                    when {
+                                        ctx.sendingEmail -> "发送中…"
+                                        ctx.cooldown > 0 -> "重新发送（${ctx.cooldown}s）"
+                                        else -> "发送邮箱验证码"
+                                    }
+                                )
+                                fontSize(13f)
+                                color(if (ctx.sendingEmail || ctx.cooldown > 0) McColor.textHint else McColor.primary)
+                                marginTop(12f)
+                                visibility(ctx.twofaMethod == "email")
+                            }
+                            event {
+                                click { ctx.sendTwofaEmail() }
+                            }
+                        }
+                        Text {
+                            attr {
+                                text("返回重新登录")
+                                fontSize(13f)
+                                color(McColor.primary)
+                                marginTop(12f)
+                            }
+                            event {
+                                click { ctx.backToLogin() }
+                            }
                         }
                     }
                 }
@@ -177,9 +275,23 @@ internal class LoginPage : Pager() {
         val pwd = password
         ChatRuntime.io {
             try {
-                val user = ChatRuntime.login(server, account, pwd)
-                val userJson = ApiClient.json.encodeToString(UserDto.serializer(), user)
-                runOnKuikly { onSuccess(server, user, userJson) }
+                when (val outcome = ChatRuntime.login(server, account, pwd)) {
+                    is LoginOutcome.Success -> {
+                        val user = outcome.user
+                        val userJson = ApiClient.json.encodeToString(UserDto.serializer(), user)
+                        runOnKuikly { onSuccess(server, user, userJson) }
+                    }
+                    is LoginOutcome.TwofaRequired -> {
+                        runOnKuikly {
+                            loggingIn = false
+                            twofaStep = true
+                            twofaTicket = outcome.ticket
+                            twofaMethod = outcome.method
+                            twofaCode = ""
+                            error = ""
+                        }
+                    }
+                }
             } catch (e: ApiException) {
                 McLog.e("MC", "login api error ${e.status} ${e.message}")
                 runOnKuikly {
@@ -196,11 +308,118 @@ internal class LoginPage : Pager() {
         }
     }
 
+    internal fun doVerifyTwofa() {
+        val code = twofaCode.trim()
+        if (code.isEmpty()) {
+            error = "请输入验证码"
+            return
+        }
+        if (verifying) return
+        verifying = true
+        error = ""
+        val server = baseUrl
+        val ticket = twofaTicket
+        ChatRuntime.io {
+            try {
+                val user = ChatRuntime.verifyTwofaLogin(server, ticket, code)
+                val userJson = ApiClient.json.encodeToString(UserDto.serializer(), user)
+                runOnKuikly {
+                    verifying = false
+                    onSuccess(server, user, userJson)
+                }
+            } catch (e: ApiException) {
+                McLog.e("MC", "2fa verify error ${e.status} ${e.message}")
+                runOnKuikly {
+                    verifying = false
+                    if (e.message.contains("登录会话已失效")) {
+                        // 票据已失效：回到密码登录重新拿票，避免停在死态反复提交
+                        twofaStep = false
+                        twofaTicket = ""
+                        twofaCode = ""
+                        cooldown = 0
+                        error = "登录会话已失效，请重新登录"
+                    } else {
+                        error = e.message
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnKuikly {
+                    verifying = false
+                    error = "无法连接服务器：${e.message ?: server}"
+                }
+            }
+        }
+    }
+
+    internal fun sendTwofaEmail() {
+        if (sendingEmail || cooldown > 0) return
+        val server = baseUrl
+        val ticket = twofaTicket
+        if (ticket.isEmpty()) return
+        sendingEmail = true
+        error = ""
+        ChatRuntime.io {
+            try {
+                val result = ChatRuntime.sendTwofaLoginEmail(server, ticket)
+                runOnKuikly {
+                    sendingEmail = false
+                    startCooldown(result.cooldownSeconds.takeIf { it > 0 } ?: 60)
+                }
+            } catch (e: ApiException) {
+                runOnKuikly {
+                    sendingEmail = false
+                    if (e.message.contains("登录会话已失效")) {
+                        twofaStep = false
+                        twofaTicket = ""
+                        twofaCode = ""
+                        cooldown = 0
+                        error = "登录会话已失效，请重新登录"
+                    } else {
+                        error = e.message
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnKuikly {
+                    sendingEmail = false
+                    error = "验证码发送失败，请重试"
+                }
+            }
+        }
+    }
+
+    private fun startCooldown(seconds: Int) {
+        cooldown = seconds.coerceAtLeast(0)
+        if (cooldown > 0) scheduleCooldownTick()
+    }
+
+    private fun scheduleCooldownTick() {
+        setTimeout(pagerId, 1000) {
+            if (cooldown > 0) {
+                cooldown -= 1
+                if (cooldown > 0) scheduleCooldownTick()
+            }
+        }
+    }
+
+    internal fun backToLogin() {
+        twofaStep = false
+        twofaTicket = ""
+        twofaCode = ""
+        verifying = false
+        sendingEmail = false
+        cooldown = 0
+        error = ""
+    }
+
     private fun onSuccess(server: String, user: UserDto, userJson: String) {
         Prefs.set(AppConfig.PREF_BASE_URL, server)
         Prefs.set(AppConfig.PREF_TOKEN, ChatRuntime.token)
         Prefs.set(AppConfig.PREF_USER, userJson)
         loggingIn = false
+        verifying = false
+        twofaStep = false
+        twofaTicket = ""
+        twofaCode = ""
         error = ""
         ChatRuntime.connect()
         // 回到会话列表页，由它的 pageDidAppear 拉取数据

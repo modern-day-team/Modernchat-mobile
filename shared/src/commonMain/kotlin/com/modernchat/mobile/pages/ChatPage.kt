@@ -1,5 +1,6 @@
 package com.modernchat.mobile.pages
 
+import com.modernchat.mobile.data.crypto.E2eeCodec
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.MessageDto
 import com.modernchat.mobile.data.model.WsMessageFrame
@@ -77,6 +78,8 @@ internal class ChatPage : Pager() {
     internal var showForwardPicker by observable(false)
     internal val forwardConvs by observableList<ConversationDto>()
     private val atUserIds = mutableListOf<Long>()
+    /** E2EE 密文原文备份（key=id:/cid:），缓存落盘时还原成密文，避免明文写 SQLite */
+    private val cipherBackup = mutableMapOf<String, String>()
 
     internal val messages by observableList<MessageDto>()
     internal val failedIds by observableList<String>()
@@ -96,6 +99,7 @@ internal class ChatPage : Pager() {
                 "message_update" -> onUpdateFrame(frame)
                 "reaction" -> onReactionFrame(frame)
                 "typing" -> onTypingFrame(frame)
+                "e2ee_state" -> onE2eeStateFrame(frame)
                 else -> Unit
             }
         }
@@ -603,36 +607,40 @@ internal class ChatPage : Pager() {
 
     // ---- 数据 ----
 
-    /** 先展示 SQLite 里的历史消息，网络回来后再覆盖 */
+    private fun cacheKeyOf(msg: MessageDto): String =
+        if (msg.id > 0) "id:${msg.id}" else "cid:${msg.clientMsgId}"
+
+    /** 先展示 SQLite 里的历史消息（缓存保存密文原文），解密后再上屏 */
     private fun loadCachedMessages() {
         if (convId <= 0) return
         ChatRuntime.io {
             val raw = runCatching { ChatCache.loadMessages(convId, 100) }.getOrDefault("[]")
             if (raw.isBlank() || raw == "[]") return@io
-            runCatching {
+            val decoded = runCatching {
                 ApiClient.json.decodeFromString(ListSerializer(MessageDto.serializer()), raw)
-            }.onSuccess { list ->
-                McLog.i("MC", "cache hit: ${list.size} messages for $convId")
-                if (list.isNotEmpty()) {
-                    runOnKuikly {
-                        if (messages.isEmpty()) {
-                            messages.diffUpdate(list)
-                            scrollToBottom()
-                        }
-                    }
+            }.getOrNull() ?: return@io
+            if (decoded.isEmpty()) return@io
+            decoded.forEach { m -> if (E2eeCodec.isEncrypted(m.content)) cipherBackup[cacheKeyOf(m)] = m.content }
+            val list = ChatRuntime.decryptMessageList(convId, decoded)
+            McLog.i("MC", "cache hit: ${list.size} messages for $convId")
+            runOnKuikly {
+                if (messages.isEmpty()) {
+                    messages.diffUpdate(list)
+                    scrollToBottom()
                 }
             }
         }
     }
 
-    /** 写入最近 200 条消息到 SQLite（含本地待发消息） */
+    /** 写入最近 200 条消息到 SQLite（含本地待发消息）；E2EE 密文用原始密文备份，避免明文落盘 */
     private fun cacheMessages(list: List<MessageDto>? = null) {
         if (convId <= 0) return
         ChatRuntime.io {
             runCatching {
                 val source = list ?: messages.toList()
-                val payloads = source.takeLast(200).map {
-                    ApiClient.json.encodeToString(MessageDto.serializer(), it)
+                val payloads = source.takeLast(200).map { msg ->
+                    val raw = cipherBackup[cacheKeyOf(msg)]?.let { msg.copy(content = it) } ?: msg
+                    ApiClient.json.encodeToString(MessageDto.serializer(), raw)
                 }
                 ChatCache.saveMessages(convId, payloads)
             }.onFailure { e -> McLog.e("MC", "cache messages failed: ${e.message}") }
@@ -646,24 +654,25 @@ internal class ChatPage : Pager() {
 
     private fun loadLatest() {
         ChatRuntime.io {
-            runCatching { ChatRuntime.loadMessages(convId) }
-                .onSuccess { page ->
-                    val fetched = page.messages.reversed()
-                    runOnKuikly {
-                        // 服务端历史 + 本地待发送消息
-                        val pending = messages.filter { it.isPending() }
-                        messages.diffUpdate(fetched + pending)
-                        hasMore = page.hasMore
-                        error = ""
-                        scrollToBottom()
-                        markReadLatest()
-                    }
-                    cacheMessages(fetched)
+            try {
+                val page = ChatRuntime.loadMessages(convId)
+                val raw = page.messages.reversed()
+                raw.forEach { m -> if (E2eeCodec.isEncrypted(m.content)) cipherBackup[cacheKeyOf(m)] = m.content }
+                val view = ChatRuntime.decryptMessageList(convId, raw)
+                runOnKuikly {
+                    // 服务端历史（已解密上屏）+ 本地待发送消息
+                    val pending = messages.filter { it.isPending() }
+                    messages.diffUpdate(view + pending)
+                    hasMore = page.hasMore
+                    error = ""
+                    scrollToBottom()
+                    markReadLatest()
                 }
-                .onFailure { e ->
-                    McLog.e("MC", "load messages failed: ${e.message}")
-                    runOnKuikly { error = e.message ?: "加载消息失败" }
-                }
+                cacheMessages(raw)
+            } catch (e: Throwable) {
+                McLog.e("MC", "load messages failed: ${e.message}")
+                runOnKuikly { error = e.message ?: "加载消息失败" }
+            }
         }
     }
 
@@ -673,24 +682,26 @@ internal class ChatPage : Pager() {
         stickBottom = false
         loadingMore = true
         ChatRuntime.io {
-            runCatching { ChatRuntime.loadMessages(convId, beforeId = oldest.id) }
-                .onSuccess { page ->
-                    runOnKuikly {
-                        val older = page.messages.reversed().filter { olderMsg ->
-                            messages.none { it.id > 0 && it.id == olderMsg.id }
-                        }
-                        messages.diffUpdate(older + messages.toList())
-                        hasMore = page.hasMore
-                        loadingMore = false
+            try {
+                val page = ChatRuntime.loadMessages(convId, beforeId = oldest.id)
+                val rawOlder = page.messages.reversed()
+                rawOlder.forEach { m -> if (E2eeCodec.isEncrypted(m.content)) cipherBackup[cacheKeyOf(m)] = m.content }
+                val olderView = ChatRuntime.decryptMessageList(convId, rawOlder)
+                runOnKuikly {
+                    val older = olderView.filter { olderMsg ->
+                        messages.none { it.id > 0 && it.id == olderMsg.id }
                     }
+                    messages.diffUpdate(older + messages.toList())
+                    hasMore = page.hasMore
+                    loadingMore = false
                 }
-                .onFailure { e ->
-                    McLog.e("MC", "load older messages failed: ${e.message}")
-                    runOnKuikly {
-                        loadingMore = false
-                        error = e.message ?: "加载更早消息失败"
-                    }
+            } catch (e: Throwable) {
+                McLog.e("MC", "load older messages failed: ${e.message}")
+                runOnKuikly {
+                    loadingMore = false
+                    error = e.message ?: "加载更早消息失败"
                 }
+            }
         }
     }
 
@@ -698,13 +709,17 @@ internal class ChatPage : Pager() {
         val text = input.trim()
         if (text.isEmpty() || convId <= 0) return
 
-        // 编辑模式：发 edit 帧而不是新消息
+        // 编辑模式：发 edit 帧而不是新消息（E2EE 会话按 purpose=edit 重新加密）
         val editTarget = editing
         if (editTarget != null) {
             editing = null
             input = ""
             inputRef?.view?.setText("")
-            ChatRuntime.sendEdit(editTarget.id, text)
+            val targetConv = convId
+            ChatRuntime.io {
+                val ok = ChatRuntime.sendEditAwait(targetConv, editTarget.id, text)
+                if (!ok) runOnKuikly { error = "消息发送失败，请重试" }
+            }
             return
         }
 
@@ -735,20 +750,23 @@ internal class ChatPage : Pager() {
         replyTarget = null
         val mentions = atUserIds.toList().ifEmpty { null }
         atUserIds.clear()
-
-        if (!ChatRuntime.sendChat(convId, text, clientMsgId, replyToId = replyId, mentions = mentions)) {
-            failedIds.add(clientMsgId)
-        }
+        val targetConv = convId
         scrollToBottom()
+        ChatRuntime.io {
+            val ok = ChatRuntime.sendChatAwait(targetConv, text, clientMsgId, replyToId = replyId, mentions = mentions)
+            if (!ok) runOnKuikly { if (!failedIds.contains(clientMsgId)) failedIds.add(clientMsgId) }
+        }
     }
 
-    /** 发送失败后点击气泡重试（复用 clientMsgId，服务端幂等） */
+    /** 发送失败后点击气泡重试（复用 clientMsgId，服务端幂等；E2EE 会话重新加密） */
     internal fun retrySend(msg: MessageDto) {
         val cid = msg.clientMsgId
         if (cid.isEmpty() || !failedIds.contains(cid)) return
         failedIds.diffUpdate(failedIds.toList().filterNot { it == cid })
-        if (!ChatRuntime.sendChat(convId, msg.content, cid, msgType = msg.msgType, replyToId = msg.replyToId)) {
-            failedIds.add(cid)
+        val targetConv = convId
+        ChatRuntime.io {
+            val ok = ChatRuntime.sendChatAwait(targetConv, msg.content, cid, msgType = msg.msgType, replyToId = msg.replyToId)
+            if (!ok) runOnKuikly { if (!failedIds.contains(cid)) failedIds.add(cid) }
         }
     }
 
@@ -781,12 +799,16 @@ internal class ChatPage : Pager() {
         }
     }
 
-    /** 转发当前选中的消息到目标会话（保留原消息类型与内容） */
+    /** 转发当前选中的消息到目标会话（保留原消息类型与内容；按目标会话重加密，不照搬源会话密文） */
     internal fun doForward(conv: ConversationDto) {
         val msg = forwardTarget
         showForwardPicker = false
         forwardTarget = null
         if (msg == null) return
+        if (msg.content.isBlank() || msg.decrypting || msg.decryptFailed) {
+            notice = "该消息暂无法转发"
+            return
+        }
         val clientMsgId = newClientMsgId()
         // 转发到当前会话时本地立即回显，避免等服务端帧
         if (conv.id == convId) {
@@ -803,22 +825,28 @@ internal class ChatPage : Pager() {
             )
             scrollToBottom()
         }
-        val ok = ChatRuntime.sendChat(
-            convId = conv.id,
-            content = msg.content,
-            clientMsgId = clientMsgId,
-            msgType = msg.msgType,
-            forwarded = true,
-        )
-        notice = if (ok) {
-            if (conv.id == convId) {
-                // 转发到当前会话：服务端 message 帧会回显
-                "已转发到本会话"
-            } else {
-                "已转发到「${conv.displayName()}」"
+        val targetConv = conv.id
+        val currentConv = convId
+        ChatRuntime.io {
+            val ok = ChatRuntime.sendChatAwait(
+                convId = targetConv,
+                content = msg.content,
+                clientMsgId = clientMsgId,
+                msgType = msg.msgType,
+                forwarded = true,
+            )
+            runOnKuikly {
+                notice = if (ok) {
+                    if (targetConv == currentConv) {
+                        // 转发到当前会话：服务端 message 帧会回显
+                        "已转发到本会话"
+                    } else {
+                        "已转发到「${conv.displayName()}」"
+                    }
+                } else {
+                    "转发失败，请重试"
+                }
             }
-        } else {
-            "转发失败，请重试"
         }
     }
 
@@ -892,10 +920,12 @@ internal class ChatPage : Pager() {
             createdAt = "",
         )
         messages.diffUpdate(messages.toList() + optimistic)
-        if (!ChatRuntime.sendChat(convId, url, clientMsgId, msgType = "image")) {
-            failedIds.add(clientMsgId)
-        }
+        val targetConv = convId
         scrollToBottom()
+        ChatRuntime.io {
+            val ok = ChatRuntime.sendChatAwait(targetConv, url, clientMsgId, msgType = "image")
+            if (!ok) runOnKuikly { if (!failedIds.contains(clientMsgId)) failedIds.add(clientMsgId) }
+        }
     }
 
     private fun onIncomingMessage(frame: JsonObject) {
@@ -904,27 +934,105 @@ internal class ChatPage : Pager() {
         }.getOrNull() ?: return
         if (parsed.convId != convId) return
 
-        val dto = MessageDto(
+        val from = parsed.from
+        val isAgent = from?.kind == "agent"
+        var dto = MessageDto(
             id = parsed.id,
             conversationId = parsed.convId,
-            senderId = parsed.from?.id ?: 0L,
+            senderId = from?.id ?: 0L,
             clientMsgId = parsed.clientMsgId,
             msgType = parsed.msgType,
             content = parsed.content,
+            replyToId = parsed.replyToId,
+            replyTo = parsed.replyTo,
+            mentions = parsed.mentions,
+            forwarded = parsed.forwarded,
+            senderKind = if (isAgent) "agent" else "user",
+            senderAgentId = from?.agentId?.takeIf { it > 0 },
+            senderAgentName = if (isAgent) from?.nickname.orEmpty() else "",
+            senderAgentAvatarColor = if (isAgent) from?.avatarColor.orEmpty() else "",
             createdAt = parsed.createdAt,
         )
 
         val current = messages.toList()
         val pendingIndex = current.indexOfFirst { it.isPending() && it.clientMsgId == dto.clientMsgId }
-        val next = when {
-            pendingIndex >= 0 -> current.toMutableList().also { it[pendingIndex] = dto }
-            dto.id > 0 && current.any { it.id == dto.id } -> current
-            else -> current + dto
+        if (pendingIndex >= 0) {
+            // 自己发出的消息回显：保留本地明文与引用/类型，避免再次解密或闪现密文
+            val local = current[pendingIndex]
+            dto = dto.copy(
+                content = local.content,
+                msgType = local.msgType,
+                replyToId = local.replyToId ?: dto.replyToId,
+                replyTo = local.replyTo ?: dto.replyTo,
+                decrypting = false,
+                decryptFailed = false,
+            )
+            if (E2eeCodec.isEncrypted(parsed.content)) cipherBackup[cacheKeyOf(dto)] = parsed.content
+            messages.diffUpdate(current.toMutableList().also { it[pendingIndex] = dto })
+            failedIds.remove(dto.clientMsgId)
+            scrollToBottom()
+            markReadLatest()
+            return
         }
-        messages.diffUpdate(next)
+
+        if (dto.id > 0 && current.any { it.id == dto.id }) return
+        if (E2eeCodec.isEncrypted(dto.content)) {
+            cipherBackup[cacheKeyOf(dto)] = dto.content
+            messages.diffUpdate(current + dto.copy(content = "", decrypting = true))
+            decryptIncoming(dto)
+        } else {
+            messages.diffUpdate(current + dto)
+        }
         failedIds.remove(dto.clientMsgId)
         scrollToBottom()
         markReadLatest()
+    }
+
+    /** 入站密文异步解密（按需拉取托管会话密钥；失败显示占位，密文绝不直接上屏） */
+    private fun decryptIncoming(raw: MessageDto) {
+        val rawContent = raw.content
+        val targetId = raw.id
+        val targetClientId = raw.clientMsgId
+        val targetConv = raw.conversationId
+        ChatRuntime.io {
+            val plain = ChatRuntime.decryptForDisplay(targetConv, rawContent, "msg")
+            runOnKuikly {
+                if (targetConv != convId) return@runOnKuikly
+                val current = messages.toList()
+                val idx = current.indexOfFirst {
+                    (targetId > 0 && it.id == targetId) ||
+                        (targetClientId.isNotEmpty() && it.clientMsgId == targetClientId)
+                }
+                if (idx < 0) return@runOnKuikly
+                val old = current[idx]
+                val updated = if (plain == null) {
+                    old.copy(content = "", decrypting = false, decryptFailed = true)
+                } else if (plain.isAgent) {
+                    old.copy(
+                        content = plain.text,
+                        senderKind = "agent",
+                        senderId = 0L,
+                        senderAgentId = plain.agentId.takeIf { it > 0 },
+                        senderAgentName = plain.agentName,
+                        senderAgentAvatarColor = plain.agentColor,
+                        decrypting = false,
+                        decryptFailed = false,
+                    )
+                } else {
+                    old.copy(content = plain.text, decrypting = false, decryptFailed = false)
+                }
+                messages.diffUpdate(current.toMutableList().also { it[idx] = updated })
+                if (plain != null && updated.msgType != "text" && updated.msgType != "chatcard") {
+                    ChatRuntime.io { ChatRuntime.protectUrl(targetConv, updated.content) }
+                }
+            }
+        }
+    }
+
+    private fun onE2eeStateFrame(frame: JsonObject) {
+        val id = frame["convId"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
+        val enabled = frame["enabled"]?.jsonPrimitive?.content == "true"
+        ChatRuntime.applyE2eeState(id, enabled)
     }
 
     private fun onErrorFrame(frame: JsonObject) {
@@ -948,7 +1056,33 @@ internal class ChatPage : Pager() {
         val id = frame["id"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
         val content = frame["content"]?.jsonPrimitive?.content ?: return
         val editedAt = frame["editedAt"]?.jsonPrimitive?.content ?: ""
-        replaceMessage(id) { it.copy(content = content, editedAt = editedAt) }
+        if (!E2eeCodec.isEncrypted(content)) {
+            replaceMessage(id) { it.copy(content = content, editedAt = editedAt, decrypting = false, decryptFailed = false) }
+            return
+        }
+        replaceMessage(id) { it.copy(decrypting = true, decryptFailed = false, editedAt = editedAt) }
+        val targetConv = convId
+        ChatRuntime.io {
+            val plain = ChatRuntime.decryptForDisplay(targetConv, content, "edit")
+            runOnKuikly {
+                if (targetConv != convId) return@runOnKuikly
+                replaceMessage(id) { m ->
+                    if (plain == null) {
+                        m.copy(decrypting = false, decryptFailed = true)
+                    } else {
+                        m.copy(
+                            content = plain.text,
+                            senderKind = if (plain.isAgent) "agent" else m.senderKind,
+                            senderAgentName = if (plain.isAgent) plain.agentName else m.senderAgentName,
+                            senderAgentAvatarColor = if (plain.isAgent) plain.agentColor else m.senderAgentAvatarColor,
+                            decrypting = false,
+                            decryptFailed = false,
+                        )
+                    }
+                }
+                if (plain == null) error = "无法解密编辑后的消息"
+            }
+        }
     }
 
     private fun onReactionFrame(frame: JsonObject) {
@@ -1055,6 +1189,11 @@ internal class ChatPage : Pager() {
     }
 
     internal fun handleMediaTap(msg: MessageDto) {
+        if (msg.decrypting || msg.decryptFailed) {
+            notice = "该消息暂无法解密"
+            return
+        }
+        if (msg.content.isBlank()) return
         val media = acquireModule<com.modernchat.mobile.platform.MediaModule>(
             com.modernchat.mobile.platform.MediaModule.MODULE_NAME,
         )
@@ -1079,10 +1218,12 @@ internal class ChatPage : Pager() {
             createdAt = "",
         )
         messages.diffUpdate(messages.toList() + optimistic)
-        if (!ChatRuntime.sendChat(convId, url, clientMsgId, msgType = "audio")) {
-            failedIds.add(clientMsgId)
-        }
+        val targetConv = convId
         scrollToBottom()
+        ChatRuntime.io {
+            val ok = ChatRuntime.sendChatAwait(targetConv, url, clientMsgId, msgType = "audio")
+            if (!ok) runOnKuikly { if (!failedIds.contains(clientMsgId)) failedIds.add(clientMsgId) }
+        }
     }
 
     internal fun openMentionPicker() {
@@ -1169,6 +1310,18 @@ private fun ViewContainer<*, *>.chatMessageRow(
                     }
                     padding(12f)
                 }
+                // Agent 消息标识（服务端 message_agent / E2EE 端侧 Agent 信封）
+                if (msg.senderKind == "agent" && msg.senderAgentName.isNotEmpty()) {
+                    Text {
+                        attr {
+                            text("Agent · ${msg.senderAgentName}")
+                            fontSize(11f)
+                            fontWeightMedium()
+                            color(if (mine) Color(0xCCFFFFFF) else McColor.primary)
+                            marginBottom(4f)
+                        }
+                    }
+                }
                 // 引用摘要
                 if (msg.replyTo != null) {
                     View {
@@ -1181,10 +1334,11 @@ private fun ViewContainer<*, *>.chatMessageRow(
                         Text {
                             attr {
                                 text(
-                                    when (msg.replyTo.msgType) {
-                                        "image" -> "[图片]"
-                                        "video" -> "[视频]"
-                                        "file" -> "[文件]"
+                                    when {
+                                        E2eeCodec.isEncrypted(msg.replyTo.content) -> "[加密消息]"
+                                        msg.replyTo.msgType == "image" -> "[图片]"
+                                        msg.replyTo.msgType == "video" -> "[视频]"
+                                        msg.replyTo.msgType == "file" -> "[文件]"
                                         else -> msg.replyTo.content.take(40)
                                     }
                                 )
@@ -1195,7 +1349,23 @@ private fun ViewContainer<*, *>.chatMessageRow(
                         }
                     }
                 }
-                if (msg.msgType == "image") {
+                if (msg.decrypting) {
+                    Text {
+                        attr {
+                            text("正在解密…")
+                            fontSize(14f)
+                            color(if (mine) Color.WHITE else McColor.textSub)
+                        }
+                    }
+                } else if (msg.decryptFailed) {
+                    Text {
+                        attr {
+                            text("[无法解密的加密消息]")
+                            fontSize(14f)
+                            color(if (mine) Color.WHITE else McColor.textSub)
+                        }
+                    }
+                } else if (msg.msgType == "image") {
                     View {
                         event {
                             click { onMedia() }
