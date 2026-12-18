@@ -2,6 +2,7 @@ package com.modernchat.mobile.data.net
 
 import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.model.ApplyFriendRequest
+import com.modernchat.mobile.data.model.ClientVersionDto
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.ConversationMemberDto
 import com.modernchat.mobile.data.model.ConversationPrefsRequest
@@ -134,6 +135,15 @@ object ApiClient {
             contentType(ContentType.Application.Json)
             setBody(QrConfirmRequest(token = qrToken))
         }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 版本协商（免鉴权）：返回 {version, minVersion, upgradeRequired, message?}，只提示不阻断。 */
+    suspend fun clientVersion(baseUrl: String): ClientVersionDto {
+        return http.get("${base(baseUrl)}/api/client/version") {
+            parameter("platform", AppConfig.CLIENT_PLATFORM)
+            parameter("clientType", AppConfig.CLIENT_TYPE)
+            parameter("appVersion", AppConfig.CLIENT_VERSION)
+        }.decodeOrThrow()
     }
 
     suspend fun me(baseUrl: String, token: String): UserDto {
@@ -390,8 +400,8 @@ object ApiClient {
 
     private fun io.ktor.client.request.HttpRequestBuilder.bearer(token: String) {
         header(HttpHeaders.Authorization, "Bearer $token")
-        header("X-Client-Platform", "mobile")
-        header("X-Client-Type", "kuikly-android")
+        header("X-Client-Platform", AppConfig.CLIENT_PLATFORM)
+        header("X-Client-Type", AppConfig.CLIENT_TYPE)
         header("X-Client-Version", AppConfig.CLIENT_VERSION)
     }
 

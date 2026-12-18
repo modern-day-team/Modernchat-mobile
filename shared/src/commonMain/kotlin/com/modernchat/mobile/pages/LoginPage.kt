@@ -50,10 +50,29 @@ internal class LoginPage : Pager() {
     internal var sendingEmail by observable(false)
     internal var cooldown by observable(0)
     private var twofaTicket = ""
+    /** 版本协商提示（不阻断登录） */
+    internal var versionNotice by observable("")
 
     override fun created() {
         super.created()
         baseUrl = Prefs.get(AppConfig.PREF_BASE_URL).ifBlank { AppConfig.DEFAULT_BASE_URL }
+        checkVersionNotice()
+    }
+
+    private fun checkVersionNotice() {
+        val server = baseUrl
+        ChatRuntime.io {
+            runCatching { ChatRuntime.checkClientVersion(server) }
+                .onSuccess { r ->
+                    runOnKuikly {
+                        versionNotice = if (r.upgradeRequired) {
+                            r.message?.takeIf { it.isNotBlank() } ?: "当前客户端版本过低，请升级后再使用"
+                        } else {
+                            ""
+                        }
+                    }
+                }
+        }
     }
 
     override fun body(): ViewBuilder {
@@ -122,6 +141,15 @@ internal class LoginPage : Pager() {
                         borderRadius(20f)
                         boxShadow(McColor.shadowCard)
                         padding(24f)
+                    }
+                    Text {
+                        attr {
+                            text(ctx.versionNotice)
+                            fontSize(12f)
+                            color(McColor.danger)
+                            marginBottom(8f)
+                            visibility(ctx.versionNotice.isNotEmpty())
+                        }
                     }
 
                     // 账号密码表单（两步验证时隐藏，避免与第二因子表单同时可交互）
@@ -272,6 +300,7 @@ internal class LoginPage : Pager() {
         loggingIn = true
         error = ""
         val server = baseUrl
+        checkVersionNotice()
         val pwd = password
         ChatRuntime.io {
             try {

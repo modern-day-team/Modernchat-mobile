@@ -156,7 +156,7 @@ class ChatSocket(
             base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
             else -> base
         }
-        return "$wsBase/ws?token=$token&platform=mobile&clientType=kuikly-android"
+        return "$wsBase/ws?token=$token&platform=${AppConfig.CLIENT_PLATFORM}&clientType=${AppConfig.CLIENT_TYPE}"
     }
 }
 

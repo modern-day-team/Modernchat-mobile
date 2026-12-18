@@ -44,11 +44,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: 安装 Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: 安装 compileSdk 34 与构建工具
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: 安装 compileSdk 34 与构建工具（复用 runner 预装 Android SDK）
+        run: |
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/cmdline-tools/16.0/bin"; do
+              [ -d "$d" ] && export PATH="$d:$PATH"
+            done
+          fi
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
       - name: Gradle 缓存与包装器校验
         uses: gradle/actions/setup-gradle@v4

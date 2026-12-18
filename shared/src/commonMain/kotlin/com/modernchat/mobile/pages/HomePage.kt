@@ -59,6 +59,9 @@ internal class HomePage : Pager() {
     internal var me by observable<UserDto?>(null)
     /** 轻提示（发现/通讯录占位功能用），3 秒自动消失 */
     internal var toast by observable("")
+    /** 版本协商提示（旧版客户端只提示不阻断） */
+    internal var versionNotice by observable("")
+    private var versionChecked = false
     /** 排序 + 归档过滤后的展示列表（vfor 需要 ObservableList） */
     private val displayed by observableList<ConversationDto>()
 
@@ -141,6 +144,24 @@ internal class HomePage : Pager() {
             refreshConversations()
             loadContacts()
             refreshMe()
+            checkVersionNotice()
+        }
+    }
+
+    private fun checkVersionNotice() {
+        if (versionChecked) return
+        versionChecked = true
+        ChatRuntime.io {
+            runCatching { ChatRuntime.checkClientVersion() }
+                .onSuccess { r ->
+                    runOnKuikly {
+                        versionNotice = if (r.upgradeRequired) {
+                            r.message?.takeIf { it.isNotBlank() } ?: "当前客户端版本过低，请升级后再使用"
+                        } else {
+                            ""
+                        }
+                    }
+                }
         }
     }
 
@@ -156,6 +177,26 @@ internal class HomePage : Pager() {
             attr {
                 backgroundColor(McColor.background)
                 flexDirectionColumn()
+            }
+
+            // 版本协商提示条（不阻断使用；无提示时高度为 0）
+            View {
+                attr {
+                    height(if (ctx.versionNotice.isEmpty()) 0f else 34f)
+                    visibility(ctx.versionNotice.isNotEmpty())
+                    backgroundColor(McColor.primarySoft)
+                    allCenter()
+                    paddingLeft(12f)
+                    paddingRight(12f)
+                }
+                Text {
+                    attr {
+                        text(ctx.versionNotice)
+                        fontSize(12f)
+                        color(McColor.primary)
+                        lines(1)
+                    }
+                }
             }
 
             // 内容区：四个 Tab 绝对叠放（只切 visibility，不占布局）

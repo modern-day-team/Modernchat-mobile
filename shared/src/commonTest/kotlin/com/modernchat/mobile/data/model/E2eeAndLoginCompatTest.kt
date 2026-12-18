@@ -108,4 +108,23 @@ class E2eeAndLoginCompatTest {
         assertEquals("", parseQrTokenInput("   "))
         assertEquals("", parseQrTokenInput("https://chat.example.com/app/qr/"))
     }
+
+    @Test
+    fun clientVersionResponseParsesUpgradeHint() {
+        val upgrade = json.decodeFromString(
+            ClientVersionDto.serializer(),
+            """{"version":"0.14.0","minVersion":"0.12.0","upgradeRequired":true,"message":"当前客户端版本过低，请升级后再使用"}""",
+        )
+        assertTrue(upgrade.upgradeRequired)
+        assertEquals("0.14.0", upgrade.version)
+        assertEquals("0.12.0", upgrade.minVersion)
+        assertEquals("当前客户端版本过低，请升级后再使用", upgrade.message)
+
+        val ok = json.decodeFromString(
+            ClientVersionDto.serializer(),
+            """{"version":"0.14.0","minVersion":"0.10.0","upgradeRequired":false}""",
+        )
+        assertFalse(ok.upgradeRequired)
+        assertEquals(null, ok.message)
+    }
 }

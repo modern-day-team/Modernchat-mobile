@@ -30,6 +30,8 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 转发 | 长按消息 → 转发 → 会话选择器（含归档会话）；`chat` 帧带 `forwarded:true`，保留原消息类型与内容，同会话转发本地即时回显 |
 | 账号 | 昵称修改、**头像上传**（原生相册选图 → 上传 → `PATCH /api/me`）、登录设备列表与撤销、**两步验证**（验证器 App TOTP 开启/校验 6 位码/展示一次性恢复码 / 邮箱验证码开启 / 密码再认证关闭） |
 | 已读上报 | WS `read` 帧 + **`PUT /api/conversations/:id/read-cursor`**（文档规范端点，POST /read 已废弃） |
+| 版本协商 | 启动（登录页/首页）调用 `GET /api/client/version?platform=mobile&clientType=kuikly-android&appVersion=`，`upgradeRequired=true` 时在页面顶部显示提示条（不阻断使用） |
+| 扫码确认端（桌面登录） | 已登录用户：发现 → 扫一扫 → 粘贴桌面端二维码链接/票据 → `POST /api/auth/qr/confirm`（需 JWT）；只确认不轮询 `qr/status` |
 | WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 与鉴权类 `error` 帧停止重连并清登录态 |
 | Agent 兼容 | `message` 帧 `from.kind=agent` 与 E2EE 端侧 Agent 信封还原为 `Agent · 昵称` 气泡；`agent_*` 流式帧暂忽略 |
 

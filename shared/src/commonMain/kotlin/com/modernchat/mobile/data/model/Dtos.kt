@@ -396,3 +396,12 @@ data class E2eeProtectedUrlsRequest(
 data class QrConfirmRequest(
     val token: String,
 )
+
+/** 版本协商：GET /api/client/version（免鉴权，旧端只提示不硬阻断） */
+@Serializable
+data class ClientVersionDto(
+    val version: String = "",
+    val minVersion: String = "",
+    val upgradeRequired: Boolean = false,
+    val message: String? = null,
+)

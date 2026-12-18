@@ -4,6 +4,7 @@ import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.crypto.E2eeCodec
 import com.modernchat.mobile.data.crypto.E2eeCrypto
 import com.modernchat.mobile.data.model.ChatFrame
+import com.modernchat.mobile.data.model.ClientVersionDto
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.EditFrame
 import com.modernchat.mobile.data.model.FriendItemDto
@@ -104,6 +105,10 @@ object ChatRuntime {
         check(token.isNotBlank()) { "请先登录后再确认桌面端登录" }
         ApiClient.qrConfirm(baseUrl, token, qrToken)
     }
+
+    /** 版本协商（免鉴权）：登录页/首页启动时调用，只提示升级不阻断。 */
+    suspend fun checkClientVersion(baseUrl: String = this.baseUrl): ClientVersionDto =
+        ApiClient.clientVersion(baseUrl)
 
     fun restore(baseUrl: String, token: String, user: UserDto?) {
         this.baseUrl = baseUrl.trimEnd('/')
