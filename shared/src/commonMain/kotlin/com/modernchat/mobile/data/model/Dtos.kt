@@ -390,3 +390,9 @@ data class E2eeKeyDto(
 data class E2eeProtectedUrlsRequest(
     val urls: List<String>,
 )
+
+/** 扫码确认端：POST /api/auth/qr/confirm（需手机端已登录 JWT） */
+@Serializable
+data class QrConfirmRequest(
+    val token: String,
+)

@@ -14,7 +14,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 本地缓存（SQLite） | 会话快照 + 每个会话最近 200 条消息落 SQLite（`modernchat_cache.db`）：冷启动先展示缓存再拉网络，断网仍可翻历史；退出登录清空。Android 用 `SQLiteOpenHelper`，H5 目前内存兜底 |
 | 会话列表 | `GET /api/conversations`，头像/昵称/最后消息预览/时间/未读数；WS 收到 `message`、`conv_change`、`read` 自动刷新 |
 | 通讯录 Tab | 顶栏本地搜索（按昵称/用户名/群名过滤）；新的朋友（待处理申请数）→ 好友申请页；群聊列表直接进群；好友列表（昵称/用户名），有单聊会话时直接进聊天 |
-| 发现 Tab | 朋友圈 / 扫一扫入口（后端暂无朋友圈接口，入口为占位提示） |
+| 发现 Tab | 朋友圈 / 扫一扫入口（朋友圈后端暂无接口为占位提示；**扫一扫 → 扫码确认桌面登录**：粘贴桌面端二维码链接/票据 → `POST /api/auth/qr/confirm`，需本机已登录 JWT，只确认不轮询 `qr/status`） |
 | 我 Tab | 资料卡（服务端刷新）、个人信息 / 登录设备 / 两步验证入口、关于、退出登录 |
 | 聊天页 | `GET /api/conversations/:id/messages` 拉最新一页并支持 `beforeId` 加载更早；上滑查看历史时右下角出现「回到底部」，新消息不再强制打断阅读；文本消息经 WS `chat` 帧发送（`clientMsgId` 幂等 + 乐观消息对账 + 失败标记）；收到 `message` 实时追加 |
 | 图片消息 | 输入栏 🖼 按钮 → **原生相册选图**（Kuikly 原生模块桥：选图 + 压缩 1600px + 上传在宿主完成）→ WS `chat` 帧 `msgType=image` → 气泡 `Image` 渲染（附件带 Bearer 加载） |
@@ -33,7 +33,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 与鉴权类 `error` 帧停止重连并清登录态 |
 | Agent 兼容 | `message` 帧 `from.kind=agent` 与 E2EE 端侧 Agent 信封还原为 `Agent · 昵称` 气泡；`agent_*` 流式帧暂忽略 |
 
-未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、二维码登录（扫码确认端）、合并转发（chatcard）、iOS / H5 / 鸿蒙宿主；H5 端 E2EE 加解密暂未实现（显示「无法解密的加密消息」占位）。
+未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、二维码相机扫描（当前扫码确认为粘贴链接/票据）、合并转发（chatcard）、iOS / H5 / 鸿蒙宿主；H5 端 E2EE 加解密暂未实现（显示「无法解密的加密消息」占位）。
 
 ## 跨端契约自检
 

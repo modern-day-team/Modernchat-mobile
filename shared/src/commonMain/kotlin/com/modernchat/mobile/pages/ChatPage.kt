@@ -270,7 +270,7 @@ internal class ChatPage : Pager() {
                 vfor({ ctx.messages }) { msg ->
                     chatMessageRow(
                         msg = msg,
-                        mine = msg.senderId == ctx.myId || msg.isPending(),
+                        mine = msg.senderKind != "agent" && (msg.senderId == ctx.myId || msg.isPending()),
                         failed = { ctx.failedIds.contains(msg.clientMsgId) },
                         onLongPress = { ctx.actionTarget = msg },
                         onMedia = { ctx.handleMediaTap(msg) },
@@ -637,7 +637,7 @@ internal class ChatPage : Pager() {
         if (convId <= 0) return
         ChatRuntime.io {
             runCatching {
-                val source = list ?: messages.toList()
+                val source = (list ?: messages.toList()).filterNot { it.isPending() }
                 val payloads = source.takeLast(200).map { msg ->
                     val raw = cipherBackup[cacheKeyOf(msg)]?.let { msg.copy(content = it) } ?: msg
                     ApiClient.json.encodeToString(MessageDto.serializer(), raw)
@@ -1032,7 +1032,7 @@ internal class ChatPage : Pager() {
     private fun onE2eeStateFrame(frame: JsonObject) {
         val id = frame["convId"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
         val enabled = frame["enabled"]?.jsonPrimitive?.content == "true"
-        ChatRuntime.applyE2eeState(id, enabled)
+        ChatRuntime.io { ChatRuntime.applyE2eeState(id, enabled) }
     }
 
     private fun onErrorFrame(frame: JsonObject) {

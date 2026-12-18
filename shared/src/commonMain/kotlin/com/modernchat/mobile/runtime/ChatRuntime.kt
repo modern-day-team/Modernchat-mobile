@@ -99,6 +99,12 @@ object ChatRuntime {
     suspend fun sendTwofaLoginEmail(baseUrl: String, ticket: String) =
         ApiClient.twofaEmailCodeLogin(baseUrl, ticket)
 
+    /** 扫码确认端：用当前已登录 JWT 授权桌面端登录（不轮询 status，桌面端自行取结果）。 */
+    suspend fun qrConfirm(qrToken: String) {
+        check(token.isNotBlank()) { "请先登录后再确认桌面端登录" }
+        ApiClient.qrConfirm(baseUrl, token, qrToken)
+    }
+
     fun restore(baseUrl: String, token: String, user: UserDto?) {
         this.baseUrl = baseUrl.trimEnd('/')
         this.token = token
@@ -139,8 +145,8 @@ object ChatRuntime {
     // ---- E2EE ----
 
     /** e2ee_state 帧 / 本地发现同步会话开关（保留已缓存密钥以便解密历史密文）。 */
-    fun applyE2eeState(convId: Long, enabled: Boolean) {
-        e2eeKnown[convId] = enabled
+    suspend fun applyE2eeState(convId: Long, enabled: Boolean) {
+        e2eeMutex.withLock { e2eeKnown[convId] = enabled }
     }
 
     /** 确保已拿到会话托管密钥；明文会话返回 false。 */

@@ -2,6 +2,7 @@ package com.modernchat.mobile.data.model
 
 import com.modernchat.mobile.data.crypto.E2eeCodec
 import com.modernchat.mobile.data.net.isAuthErrorReason
+import com.modernchat.mobile.pages.parseQrTokenInput
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -96,5 +97,15 @@ class E2eeAndLoginCompatTest {
         assertTrue(isAuthErrorReason("Unauthorized token"))
         assertFalse(isAuthErrorReason("未知帧类型"))
         assertFalse(isAuthErrorReason(""))
+    }
+
+    @Test
+    fun qrTokenInputParsesLinkAndRawTicket() {
+        assertEquals("abc_DEF-123", parseQrTokenInput("https://chat.example.com/app/qr/abc_DEF-123"))
+        assertEquals("abc_DEF-123", parseQrTokenInput("https://chat.example.com/app/qr/abc_DEF-123?x=1#frag"))
+        assertEquals("abc_DEF-123", parseQrTokenInput("  abc_DEF-123  "))
+        assertEquals("https://other/path", parseQrTokenInput("https://other/path"))
+        assertEquals("", parseQrTokenInput("   "))
+        assertEquals("", parseQrTokenInput("https://chat.example.com/app/qr/"))
     }
 }

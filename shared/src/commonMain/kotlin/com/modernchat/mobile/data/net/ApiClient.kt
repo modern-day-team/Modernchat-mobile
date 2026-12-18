@@ -16,6 +16,7 @@ import com.modernchat.mobile.data.model.LoginRequest
 import com.modernchat.mobile.data.model.LoginResponse
 import com.modernchat.mobile.data.model.MeUpdateRequest
 import com.modernchat.mobile.data.model.MessagePage
+import com.modernchat.mobile.data.model.QrConfirmRequest
 import com.modernchat.mobile.data.model.ReadRequest
 import com.modernchat.mobile.data.model.SearchHitDto
 import com.modernchat.mobile.data.model.SessionViewDto
@@ -124,6 +125,15 @@ object ApiClient {
             setBody(TwofaLoginEmailRequest(ticket = ticket))
         }
         return response.decodeOrThrow()
+    }
+
+    /** 扫码确认端：授权桌面端登录（需手机端有效 JWT）；票据无效/过期返回 400。 */
+    suspend fun qrConfirm(baseUrl: String, jwt: String, qrToken: String) {
+        http.post("${base(baseUrl)}/api/auth/qr/confirm") {
+            bearer(jwt)
+            contentType(ContentType.Application.Json)
+            setBody(QrConfirmRequest(token = qrToken))
+        }.decodeOrThrow<SimpleOk>()
     }
 
     suspend fun me(baseUrl: String, token: String): UserDto {

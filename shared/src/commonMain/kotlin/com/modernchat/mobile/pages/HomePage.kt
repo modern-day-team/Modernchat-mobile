@@ -579,6 +579,10 @@ internal class HomePage : Pager() {
     internal fun openFriends() {        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Friends", JSONObject())
     }
 
+    internal fun openQrConfirm() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("QrLogin", JSONObject())
+    }
+
     private fun openLogin() {
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Login", JSONObject())
     }
@@ -849,7 +853,7 @@ private fun ViewContainer<*, *>.discoverTab(page: HomePage) {
                 paddingTop(8f)
             }
             infoRow("朋友圈", "网页端提供") { page.showToast("朋友圈由 Web 端提供，移动端暂未开放") }
-            infoRow("扫一扫", "暂未开放") { page.showToast("扫一扫将在后续版本提供") }
+            infoRow("扫一扫", "扫码确认桌面登录") { page.openQrConfirm() }
         }
     }
 }
