@@ -17,6 +17,7 @@ import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
+import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
 import com.tencent.kuikly.core.pager.Pager
 import com.tencent.kuikly.core.reactive.handler.observable
 import com.tencent.kuikly.core.views.Input
@@ -41,6 +42,15 @@ internal class LoginPage : Pager() {
     override fun created() {
         super.created()
         baseUrl = Prefs.get(AppConfig.PREF_BASE_URL).ifBlank { AppConfig.DEFAULT_BASE_URL }
+    }
+
+    override fun pageDidAppear() {
+        super.pageDidAppear()
+        // 从「扫码登录」确认成功返回：已登录用户直接回主界面（Home）
+        if (QrLoginPage.returnToMainAfterConfirm) {
+            QrLoginPage.returnToMainAfterConfirm = false
+            acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
+        }
     }
 
     override fun body(): ViewBuilder {
@@ -155,6 +165,20 @@ internal class LoginPage : Pager() {
                             marginTop(12f)
                         }
                     }
+
+                    // 扫码登录入口（文字按钮）
+                    Text {
+                        attr {
+                            text("扫码登录（确认电脑端登录）")
+                            fontSize(14f)
+                            color(McColor.primary)
+                            marginTop(16f)
+                            textAlignCenter()
+                        }
+                        event {
+                            click { ctx.openQrLogin() }
+                        }
+                    }
                 }
             }
         }
@@ -205,6 +229,11 @@ internal class LoginPage : Pager() {
         ChatRuntime.connect()
         // 回到会话列表页，由它的 pageDidAppear 拉取数据
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
+    }
+
+    /** 打开扫码登录确认页（手机端作为确认端） */
+    internal fun openQrLogin() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("QrLogin", JSONObject())
     }
 }
 

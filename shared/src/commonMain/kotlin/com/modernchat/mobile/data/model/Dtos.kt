@@ -346,3 +346,178 @@ data class ReadFrame(
     val convId: Long,
     val upToId: Long,
 )
+
+// ---- 功能补全新增模型（对齐后端需求规格 §3.2）----
+
+/** 合并转发（chatcard）快照：{v:1,title,items:[{n,t,m,c}]}，1–20 条 */
+@Serializable
+data class ChatCardItemDto(
+    val n: String = "",   // 发送者昵称
+    val t: String = "text", // 消息类型
+    val m: String = "",   // 时间
+    val c: String = "",   // 内容摘要
+)
+
+@Serializable
+data class ChatCardDto(
+    val v: Int = 1,
+    val title: String = "",
+    val items: List<ChatCardItemDto> = emptyList(),
+)
+
+/** 收藏项（GET /api/favorites） */
+@Serializable
+data class FavoriteItemDto(
+    val messageId: Long = 0,
+    val conversationId: Long = 0,
+    val convType: Int = 1,
+    val convName: String = "",
+    val senderId: Long = 0,
+    val senderNickname: String = "",
+    val msgType: String = "text",
+    val content: String = "",
+    val createdAt: String = "",
+)
+
+/** 群文件（GET /api/conversations/:id/files） */
+@Serializable
+data class ConversationFileDto(
+    val id: Long = 0,
+    val conversationId: Long = 0,
+    val uploaderId: Long = 0,
+    val uploaderName: String = "",
+    val name: String = "",
+    val url: String = "",
+    val size: Long = 0,
+    val createdAt: String = "",
+)
+
+/** 表情包（GET /api/stickers） */
+@Serializable
+data class StickerDto(
+    val id: Long = 0,
+    val url: String = "",
+    val createdAt: String = "",
+)
+
+/** 拉黑状态（GET /api/users/:id/block） */
+@Serializable
+data class BlockStatusResponse(
+    val blocked: Boolean = false,
+)
+
+/** 群邀请链接（POST /api/conversations/:id/invite-links） */
+@Serializable
+data class InviteLinkDto(
+    val token: String = "",
+    val path: String = "",
+    val expiresAt: String? = null,
+)
+
+/** 建群请求 */
+@Serializable
+data class GroupCreateRequest(
+    val name: String,
+)
+
+/** 邀请入群请求 */
+@Serializable
+data class InviteMembersRequest(
+    val userIds: List<Long> = emptyList(),
+)
+
+/** 禁言请求（分钟，0-43200） */
+@Serializable
+data class MemberMuteRequest(
+    val minutes: Int = 0,
+)
+
+/** 改角色请求 */
+@Serializable
+data class MemberAdminRequest(
+    val admin: Boolean = false,
+)
+
+/** 转让群主请求 */
+@Serializable
+data class OwnerTransferRequest(
+    val userId: Long,
+)
+
+/** 全员禁言请求 */
+@Serializable
+data class MuteAllRequest(
+    val muted: Boolean = false,
+)
+
+/** 改群名请求 */
+@Serializable
+data class ConversationRenameRequest(
+    val name: String,
+)
+
+/** 举报请求 */
+@Serializable
+data class ReportRequest(
+    val reason: String,
+)
+
+/** 扫码登录会话（POST /api/auth/qr/start，免鉴权） */
+@Serializable
+data class QrStartResponse(
+    val token: String = "",
+    val expiresAt: String = "",
+)
+
+/** 扫码状态轮询（POST /api/auth/qr/status，免鉴权） */
+@Serializable
+data class QrStatusResponse(
+    val token: String = "",
+    val status: String = "pending", // pending | confirmed | expired
+    val expiresAt: String = "",
+    val user: UserDto? = null,
+)
+
+/** 邀请链接公开信息（GET /api/invite/:token，免登录） */
+@Serializable
+data class InviteInfoDto(
+    val convId: Long = 0,
+    val name: String = "",
+    val avatar: String = "",
+    val memberCount: Int = 0,
+)
+
+/** 邀请链接入群结果 */
+@Serializable
+data class InviteJoinResult(
+    val ok: Boolean = true,
+    val convId: Long = 0,
+    val alreadyMember: Boolean = false,
+)
+
+/** WS 下行 delivered 帧 */
+@Serializable
+data class DeliveredFrame(
+    val type: String = "message_delivered",
+    val messageId: Long = 0,
+    val convId: Long = 0,
+    val userId: Long = 0,
+)
+
+/** WS 下行 user_change 帧 */
+@Serializable
+data class UserChangeFrame(
+    val type: String = "user_change",
+    val userId: Long = 0,
+    val nickname: String = "",
+    val avatar: String = "",
+    val avatarColor: String = "",
+)
+
+/** WS 下行 message_admin_deleted 帧 */
+@Serializable
+data class AdminDeletedFrame(
+    val type: String = "message_admin_deleted",
+    val messageId: Long = 0,
+    val convId: Long = 0,
+)

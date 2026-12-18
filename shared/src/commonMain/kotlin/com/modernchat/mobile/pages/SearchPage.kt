@@ -1,12 +1,14 @@
 package com.modernchat.mobile.pages
 
 import com.modernchat.mobile.data.model.SearchHitDto
+import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.platform.formatTimestamp
 import com.modernchat.mobile.runtime.ChatRuntime
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.mcTopBar
 import com.modernchat.mobile.util.McLog
 import com.modernchat.mobile.util.runOnKuikly
+import com.modernchat.mobile.storage.Prefs
 import com.tencent.kuikly.core.annotations.Page
 import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
@@ -32,6 +34,12 @@ internal class SearchPage : Pager() {
     private var kw by observable("")
     private var loading by observable(false)
     private var hint by observable("输入关键词搜索历史消息")
+
+    override fun created() {
+        super.created()
+        // 深色模式跟随（Theme.applyDark 重建色板）
+        McColor.applyDark(Prefs.get(AppConfig.PREF_DARK_MODE) == "1")
+    }
 
     override fun body(): ViewBuilder {
         val ctx = this

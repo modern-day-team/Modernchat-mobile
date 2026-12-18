@@ -224,6 +224,80 @@ object ChatRuntime {
     suspend fun searchMessages(kw: String, convId: Long? = null, limit: Int = 20): List<SearchHitDto> =
         ApiClient.searchMessages(baseUrl, token, kw, convId, limit)
 
+    // ---- 功能补全：会话 / 群 / 消息管理 ----
+
+    suspend fun startSingle(toUserId: Long) = ApiClient.startSingle(baseUrl, token, toUserId)
+
+    suspend fun createGroup(name: String) = ApiClient.createGroup(baseUrl, token, name)
+
+    suspend fun searchConversations(kw: String) = ApiClient.searchConversations(baseUrl, token, kw)
+
+    suspend fun renameConversation(convId: Long, name: String) =
+        ApiClient.patchConversationName(baseUrl, token, convId, name)
+
+    suspend fun setMuteAll(convId: Long, muted: Boolean) =
+        ApiClient.muteAll(baseUrl, token, convId, muted)
+
+    suspend fun muteMember(convId: Long, userId: Long, minutes: Int) =
+        ApiClient.muteMember(baseUrl, token, convId, userId, minutes)
+
+    suspend fun setMemberAdmin(convId: Long, userId: Long, admin: Boolean) =
+        ApiClient.setMemberAdmin(baseUrl, token, convId, userId, admin)
+
+    suspend fun transferOwner(convId: Long, userId: Long) =
+        ApiClient.transferOwner(baseUrl, token, convId, userId)
+
+    suspend fun kickMember(convId: Long, userId: Long) =
+        ApiClient.kickMember(baseUrl, token, convId, userId)
+
+    suspend fun inviteMembers(convId: Long, userIds: List<Long>) =
+        ApiClient.inviteMembers(baseUrl, token, convId, userIds)
+
+    suspend fun deleteMessageForMe(convId: Long, messageId: Long) =
+        ApiClient.deleteMessageForMe(baseUrl, token, convId, messageId)
+
+    suspend fun clearMessages(convId: Long, upToId: Long? = null) =
+        ApiClient.clearMessages(baseUrl, token, convId, upToId)
+
+    suspend fun conversationFiles(convId: Long) = ApiClient.conversationFiles(baseUrl, token, convId)
+
+    suspend fun loadFavorites(limit: Int = 100) = ApiClient.favorites(baseUrl, token, limit)
+
+    suspend fun favoriteMessage(messageId: Long) = ApiClient.favorite(baseUrl, token, messageId)
+
+    suspend fun unfavoriteMessage(messageId: Long) = ApiClient.unfavorite(baseUrl, token, messageId)
+
+    suspend fun reportMessage(messageId: Long, reason: String) =
+        ApiClient.report(baseUrl, token, messageId, reason)
+
+    suspend fun isBlocked(userId: Long) = ApiClient.blockStatus(baseUrl, token, userId)
+
+    suspend fun blockUser(userId: Long) = ApiClient.block(baseUrl, token, userId)
+
+    suspend fun unblockUser(userId: Long) = ApiClient.unblock(baseUrl, token, userId)
+
+    suspend fun deleteFriend(friendId: Long) = ApiClient.deleteFriend(baseUrl, token, friendId)
+
+    suspend fun logoutOthers() = ApiClient.logoutOthers(baseUrl, token)
+
+    // ---- 扫码登录（确认端）----
+
+    suspend fun startQrSession(): com.modernchat.mobile.data.model.QrStartResponse =
+        ApiClient.qrStart(baseUrl)
+
+    suspend fun pollQrStatus(qrToken: String): com.modernchat.mobile.data.model.QrStatusResponse =
+        ApiClient.qrStatus(baseUrl, qrToken)
+
+    suspend fun confirmQr(qrToken: String) {
+        ApiClient.qrConfirm(baseUrl, qrToken, token)
+    }
+
+    // ---- 群邀请链接 ----
+
+    suspend fun inviteInfo(qrToken: String) = ApiClient.inviteInfo(baseUrl, qrToken)
+
+    suspend fun inviteJoin(qrToken: String) = ApiClient.inviteJoin(baseUrl, qrToken)
+
     // ---- 媒体 ----
 
     /** 上传图片，返回本站存储 URL（App 显示时拼上 baseUrl）。 */
