@@ -19,6 +19,7 @@ import com.tencent.kuikly.core.directives.vfor
 import com.tencent.kuikly.core.layout.FlexPositionType
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
+import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
 import com.tencent.kuikly.core.pager.Pager
 import com.tencent.kuikly.core.reactive.handler.observable
 import com.tencent.kuikly.core.reactive.handler.observableList
@@ -42,6 +43,8 @@ internal class ProfilePage : Pager() {
     internal var editingNick by observable(false)
     internal var nickInput by observable("")
     internal var showSessions by observable(false)
+    /** 深色模式开关（本地持久化，切换时重放 McColor 令牌） */
+    internal var darkMode by observable(false)
 
     internal val sessions by observableList<SessionViewDto>()
     internal var twofa by observable<TwoFaStatus?>(null)
@@ -60,6 +63,9 @@ internal class ProfilePage : Pager() {
 
     override fun created() {
         super.created()
+        ChatRuntime.restoreFromPrefs()
+        darkMode = Prefs.get(AppConfig.PREF_DARK_MODE) == "1"
+        McColor.applyDark(darkMode)
         user = ChatRuntime.me
         nickInput = ChatRuntime.me?.nickname ?: ""
     }
@@ -257,6 +263,10 @@ internal class ProfilePage : Pager() {
                     },
                 ) { ctx.openTwofa() }
 
+                profileRow("我的收藏", { "查看" }) { ctx.openFavorites() }
+                profileRow("扫码确认电脑端登录", { "打开" }) { ctx.openQrConfirm() }
+                darkModeRow(ctx)
+
                 // 退出
                 View {
                     attr {
@@ -418,6 +428,26 @@ internal class ProfilePage : Pager() {
                         attr { flex(1f) }
                         vfor({ ctx.sessions }) { s ->
                             sessionRow(s) { ctx.revokeSession(s) }
+                        }
+                    }
+                    // 退出其他设备（当前设备会话保留）
+                    View {
+                        attr {
+                            height(44f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.dangerSoft)
+                            allCenter()
+                            marginTop(8f)
+                        }
+                        Text {
+                            attr {
+                                text("退出其他设备")
+                                fontSize(15f)
+                                color(McColor.danger)
+                            }
+                        }
+                        event {
+                            click { ctx.doLogoutOthers() }
                         }
                     }
                 }
@@ -776,6 +806,40 @@ internal class ProfilePage : Pager() {
         close()
     }
 
+    /** 深色模式开关：写 Prefs + 重放令牌 + notice（View 模拟开关由 darkModeRow 驱动） */
+    internal fun toggleDark() {
+        val next = !darkMode
+        darkMode = next
+        Prefs.set(AppConfig.PREF_DARK_MODE, if (next) "1" else "0")
+        McColor.applyDark(next)
+        error = ""
+        notice = if (next) "已切换到深色模式" else "已切换到浅色模式"
+    }
+
+    internal fun openFavorites() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Favorites", JSONObject())
+    }
+
+    internal fun openQrConfirm() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("QrLogin", JSONObject())
+    }
+
+    internal fun doLogoutOthers() {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.logoutOthers() }
+                .onSuccess {
+                    runOnKuikly {
+                        notice = "已退出其他设备"
+                        error = ""
+                        loadSessions()
+                    }
+                }
+                .onFailure { e ->
+                    runOnKuikly { error = (e as? com.modernchat.mobile.data.net.ApiException)?.message ?: "操作失败" }
+                }
+        }
+    }
+
     // ---- 两步验证 ----
 
     internal fun openTwofa() {
@@ -930,6 +994,53 @@ private fun ViewContainer<*, *>.profileRow(title: String, value: () -> String, o
         }
         event {
             click { onClick() }
+        }
+    }
+}
+
+/** 深色模式开关行（Kuikly 无 Switch：两个 View 模拟开关，选中 primary 底 + 圆形滑块） */
+private fun ViewContainer<*, *>.darkModeRow(page: ProfilePage) {
+    View {
+        attr {
+            height(56f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(14f)
+            boxShadow(McColor.shadowCard)
+            padding(16f)
+            marginBottom(8f)
+        }
+        Text {
+            attr {
+                text("深色模式")
+                fontSize(15f)
+                color(McColor.text)
+                flex(1f)
+            }
+        }
+        View {
+            attr {
+                width(48f)
+                height(28f)
+                borderRadius(14f)
+                backgroundColor(if (page.darkMode) McColor.primary else McColor.divider)
+                allCenter()
+            }
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(if (page.darkMode) 24f else 4f)
+                    top(3f)
+                    width(22f)
+                    height(22f)
+                    borderRadius(11f)
+                    backgroundColor(Color.WHITE)
+                }
+            }
+            event {
+                click { page.toggleDark() }
+            }
         }
     }
 }

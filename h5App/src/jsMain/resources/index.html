@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>ModernChat</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-text-size-adjust: 100%;
+            text-size-adjust: 100%;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #F7F8FA;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto',
+                'PingFang SC', 'Microsoft YaHei', sans-serif;
+        }
+        #root {
+            width: 100vw;
+            height: 100vh;
+        }
+        input:focus {
+            outline: none;
+        }
+        /* 隐藏 Kuikly 列表滚动条，保持聊天界面简洁 */
+        .list-no-scrollbar {
+            scrollbar-width: none;
+        }
+        .list-no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        @keyframes activityIndicatorRotate {
+            0% { transform: rotate(0deg) }
+            100% { transform: rotate(360deg) }
+        }
+    </style>
+</head>
+<body>
+<div id="root"></div>
+<!-- 顺序不可颠倒：业务包先注入 callKotlinMethod，宿主包再启动渲染 -->
+<script type="text/javascript" src="modernchat.js"></script>
+<script type="text/javascript">
+    // 兼容 Kuikly Web 渲染层 2.32.0 的导出缺陷：打包产物引用了 outlinedJsCode 辅助函数但未包含定义
+    window.isJsArray$outlinedJsCode$ = function (value) { return Array.isArray(value); };
+    window.jsObjectOwnKeys$outlinedJsCode$ = function (value) { return Object.keys(value); };
+    window.maybeStartAutoResizeForwarder$outlinedJsCode$ = function () {};
+</script>
+<script type="text/javascript" src="h5App.js"></script>
+</body>
+</html>

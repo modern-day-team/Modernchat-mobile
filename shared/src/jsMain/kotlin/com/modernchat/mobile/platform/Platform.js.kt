@@ -17,3 +17,5 @@ actual fun formatTimestamp(iso: String?): String {
     val todayPrefix = kotlin.js.Date().toISOString().substring(0, 10)
     return if (iso.startsWith(todayPrefix)) time else day
 }
+
+actual fun defaultBaseUrl(): String = "http://127.0.0.1:8080"

@@ -167,6 +167,6 @@ class ChatSocket(
 internal fun isAuthErrorReason(reason: String): Boolean {
     val text = reason.trim()
     if (text.isEmpty()) return false
-    val keywords = listOf("登录已失效", "请重新登录", "未登录", "鉴权", "账号已被封禁", "unauthorized", "token")
+    val keywords = listOf("登录", "过期", "未登录", "鉴权", "账号已被封禁", "unauthor", "token")
     return keywords.any { text.contains(it, ignoreCase = true) }
 }

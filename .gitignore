@@ -38,6 +38,7 @@ keystore.properties
 
 # 发布产物
 dist-release/
+h5App/dist/
 
 # 系统
 .DS_Store

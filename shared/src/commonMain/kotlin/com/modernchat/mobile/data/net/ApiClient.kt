@@ -3,26 +3,46 @@ package com.modernchat.mobile.data.net
 import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.model.ApplyFriendRequest
 import com.modernchat.mobile.data.model.ClientVersionDto
+import com.modernchat.mobile.data.model.AdminDeletedFrame
+import com.modernchat.mobile.data.model.BlockStatusResponse
+import com.modernchat.mobile.data.model.ChatCardDto
 import com.modernchat.mobile.data.model.ConversationDto
+import com.modernchat.mobile.data.model.ConversationFileDto
 import com.modernchat.mobile.data.model.ConversationMemberDto
 import com.modernchat.mobile.data.model.ConversationPrefsRequest
 import com.modernchat.mobile.data.model.E2eeKeyDto
 import com.modernchat.mobile.data.model.E2eeProtectedUrlsRequest
+import com.modernchat.mobile.data.model.ConversationRenameRequest
 import com.modernchat.mobile.data.model.FriendItemDto
 import com.modernchat.mobile.data.model.FriendRequestDto
+import com.modernchat.mobile.data.model.GroupCreateRequest
 import com.modernchat.mobile.data.model.HandleFriendRequest
 import com.modernchat.mobile.data.model.LoginOutcome
 import com.modernchat.mobile.data.model.LoginPayloadParser
+import com.modernchat.mobile.data.model.InviteInfoDto
+import com.modernchat.mobile.data.model.InviteJoinResult
+import com.modernchat.mobile.data.model.InviteLinkDto
+import com.modernchat.mobile.data.model.InviteMembersRequest
 import com.modernchat.mobile.data.model.LoginRequest
 import com.modernchat.mobile.data.model.LoginResponse
+import com.modernchat.mobile.data.model.FavoriteItemDto
 import com.modernchat.mobile.data.model.MeUpdateRequest
 import com.modernchat.mobile.data.model.MessagePage
 import com.modernchat.mobile.data.model.QrConfirmRequest
+import com.modernchat.mobile.data.model.MemberAdminRequest
+import com.modernchat.mobile.data.model.MemberMuteRequest
+import com.modernchat.mobile.data.model.MuteAllRequest
 import com.modernchat.mobile.data.model.ReadRequest
+import com.modernchat.mobile.data.model.OwnerTransferRequest
+import com.modernchat.mobile.data.model.QrStartResponse
+import com.modernchat.mobile.data.model.QrStatusResponse
+import com.modernchat.mobile.data.model.RegisterRequest
+import com.modernchat.mobile.data.model.ReportRequest
 import com.modernchat.mobile.data.model.SearchHitDto
 import com.modernchat.mobile.data.model.SessionViewDto
 import com.modernchat.mobile.data.model.SessionsResponse
 import com.modernchat.mobile.data.model.SimpleOk
+import com.modernchat.mobile.data.model.StickerDto
 import com.modernchat.mobile.data.model.TwoFaCodeRequest
 import com.modernchat.mobile.data.model.TwoFaEmailCodeResult
 import com.modernchat.mobile.data.model.TwoFaEnableResult
@@ -57,6 +77,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -124,6 +145,20 @@ object ApiClient {
         val response = http.post("${base(baseUrl)}/api/auth/2fa/email-code") {
             contentType(ContentType.Application.Json)
             setBody(TwofaLoginEmailRequest(ticket = ticket))
+        }
+        return response.decodeOrThrow()
+    }
+
+    /** 注册并自动登录（POST /api/auth/register，免鉴权） */
+    suspend fun register(
+        baseUrl: String,
+        username: String,
+        password: String,
+        nickname: String,
+    ): LoginResponse {
+        val response = http.post("${base(baseUrl)}/api/auth/register") {
+            contentType(ContentType.Application.Json)
+            setBody(RegisterRequest(username = username, password = password, nickname = nickname))
         }
         return response.decodeOrThrow()
     }
@@ -395,6 +430,222 @@ object ApiClient {
             parameter("kw", kw)
             convId?.let { parameter("convId", it) }
             parameter("limit", limit)
+        }.decodeOrThrow()
+    }
+
+    // ---- 功能补全：会话 / 群 / 消息管理（对齐后端需求规格 §3.2）----
+
+    /** 发起单聊（须为好友；已有会话则复用） */
+    @Serializable
+    data class StartSingleRequest(val toUserId: Long)
+
+    suspend fun startSingle(baseUrl: String, token: String, toUserId: Long): ConversationDto {
+        return http.post("${base(baseUrl)}/api/conversations/single") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(StartSingleRequest(toUserId))
+        }.decodeOrThrow()
+    }
+
+    /** 创建群聊（创建者自动入群为 owner） */
+    suspend fun createGroup(baseUrl: String, token: String, name: String): ConversationDto {
+        return http.post("${base(baseUrl)}/api/conversations/group") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(GroupCreateRequest(name))
+        }.decodeOrThrow()
+    }
+
+    /** 按群名模糊搜索会话 */
+    suspend fun searchConversations(baseUrl: String, token: String, kw: String): List<ConversationDto> {
+        return http.get("${base(baseUrl)}/api/conversations/search") {
+            bearer(token)
+            parameter("kw", kw)
+        }.decodeOrThrow()
+    }
+
+    /** 改群名（仅群主） */
+    suspend fun patchConversationName(baseUrl: String, token: String, convId: Long, name: String) {
+        http.patch("${base(baseUrl)}/api/conversations/$convId") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(ConversationRenameRequest(name))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 全员禁言（群主 / 管理员） */
+    suspend fun muteAll(baseUrl: String, token: String, convId: Long, muted: Boolean) {
+        http.put("${base(baseUrl)}/api/conversations/$convId/mute-all") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(MuteAllRequest(muted))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 禁言成员（分钟，0 = 解除；群主 / 管理员） */
+    suspend fun muteMember(baseUrl: String, token: String, convId: Long, userId: Long, minutes: Int) {
+        http.patch("${base(baseUrl)}/api/conversations/$convId/members/$userId") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(MemberMuteRequest(minutes))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 设置 / 取消管理员（仅群主） */
+    suspend fun setMemberAdmin(baseUrl: String, token: String, convId: Long, userId: Long, admin: Boolean) {
+        http.patch("${base(baseUrl)}/api/conversations/$convId/members/$userId") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(MemberAdminRequest(admin))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 转让群主（双方 role 互换） */
+    suspend fun transferOwner(baseUrl: String, token: String, convId: Long, userId: Long) {
+        http.put("${base(baseUrl)}/api/conversations/$convId/owner") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(OwnerTransferRequest(userId))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 踢人（不能踢群主） */
+    suspend fun kickMember(baseUrl: String, token: String, convId: Long, userId: Long) {
+        http.delete("${base(baseUrl)}/api/conversations/$convId/members/$userId") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 批量邀请入群（只能邀请自己的好友，最多 50 人） */
+    suspend fun inviteMembers(baseUrl: String, token: String, convId: Long, userIds: List<Long>) {
+        http.post("${base(baseUrl)}/api/conversations/$convId/members") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(InviteMembersRequest(userIds))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 仅自己删除（写 message_deletions，对方仍可见） */
+    suspend fun deleteMessageForMe(baseUrl: String, token: String, convId: Long, messageId: Long) {
+        http.delete("${base(baseUrl)}/api/conversations/$convId/messages/$messageId") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 清空我的聊天记录（消息本体保留） */
+    suspend fun clearMessages(baseUrl: String, token: String, convId: Long, upToId: Long?) {
+        http.delete("${base(baseUrl)}/api/conversations/$convId/messages") {
+            bearer(token)
+            if (upToId != null) parameter("upToId", upToId)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 群文件列表（新→旧） */
+    suspend fun conversationFiles(baseUrl: String, token: String, convId: Long): List<ConversationFileDto> {
+        return http.get("${base(baseUrl)}/api/conversations/$convId/files") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
+    /** 收藏列表（按收藏时间倒序） */
+    suspend fun favorites(baseUrl: String, token: String, limit: Int = 100): List<FavoriteItemDto> {
+        return http.get("${base(baseUrl)}/api/favorites") {
+            bearer(token)
+            parameter("limit", limit)
+        }.decodeOrThrow()
+    }
+
+    /** 收藏消息（幂等） */
+    suspend fun favorite(baseUrl: String, token: String, messageId: Long) {
+        http.put("${base(baseUrl)}/api/messages/$messageId/favorite") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 取消收藏 */
+    suspend fun unfavorite(baseUrl: String, token: String, messageId: Long) {
+        http.delete("${base(baseUrl)}/api/messages/$messageId/favorite") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 举报消息（理由 1-200 字） */
+    suspend fun report(baseUrl: String, token: String, messageId: Long, reason: String) {
+        http.post("${base(baseUrl)}/api/messages/$messageId/report") {
+            bearer(token)
+            contentType(ContentType.Application.Json)
+            setBody(ReportRequest(reason))
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    // ---- 拉黑 ----
+
+    /** 我是否拉黑了对方 */
+    suspend fun blockStatus(baseUrl: String, token: String, userId: Long): BlockStatusResponse {
+        return http.get("${base(baseUrl)}/api/users/$userId/block") {
+            bearer(token)
+        }.decodeOrThrow()
+    }
+
+    /** 拉黑（幂等，不能拉黑自己） */
+    suspend fun block(baseUrl: String, token: String, userId: Long) {
+        http.post("${base(baseUrl)}/api/users/$userId/block") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 取消拉黑 */
+    suspend fun unblock(baseUrl: String, token: String, userId: Long) {
+        http.delete("${base(baseUrl)}/api/users/$userId/block") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 删除好友（双向，单聊会话保留） */
+    suspend fun deleteFriend(baseUrl: String, token: String, friendId: Long) {
+        http.delete("${base(baseUrl)}/api/friends/$friendId") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    /** 退出其他设备（token_version+1，全端踢线） */
+    suspend fun logoutOthers(baseUrl: String, token: String) {
+        http.post("${base(baseUrl)}/api/me/logout-others") {
+            bearer(token)
+        }.decodeOrThrow<SimpleOk>()
+    }
+
+    // ---- 扫码登录（确认端）----
+
+    /** 生成扫码会话（免鉴权；桌面端调用） */
+    suspend fun qrStart(baseUrl: String): QrStartResponse {
+        return http.post("${base(baseUrl)}/api/auth/qr/start") {
+            contentType(ContentType.Application.Json)
+        }.decodeOrThrow()
+    }
+
+    /** 轮询扫码状态（免鉴权；token 传 body 防进访问日志） */
+    @Serializable
+    data class QrStatusRequest(val token: String)
+
+    suspend fun qrStatus(baseUrl: String, token: String): QrStatusResponse {
+        return http.post("${base(baseUrl)}/api/auth/qr/status") {
+            contentType(ContentType.Application.Json)
+            setBody(QrStatusRequest(token))
+        }.decodeOrThrow()
+    }
+
+    // ---- 群邀请链接 ----
+
+    /** 邀请链接公开信息（免登录） */
+    suspend fun inviteInfo(baseUrl: String, token: String): InviteInfoDto {
+        return http.get("${base(baseUrl)}/api/invite/$token") {
+        }.decodeOrThrow()
+    }
+
+    /** 通过邀请链接入群（免登录） */
+    suspend fun inviteJoin(baseUrl: String, token: String): InviteJoinResult {
+        return http.post("${base(baseUrl)}/api/invite/$token/join") {
         }.decodeOrThrow()
     }
 

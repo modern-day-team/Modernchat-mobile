@@ -94,4 +94,32 @@ class DtoLogicTest {
         assertTrue(text.contains("\"code\":\"123456\""))
         assertTrue(text.contains("\"password\":\"pwd\""))
     }
+
+    @Test
+    fun fileContentParsesEncodedNameAndUrl() {
+        val content = "/uploads/2026/12/report.pdf?name=%E5%91%A8%E6%8A%A5.pdf"
+        val parsed = parseFileContent(content)
+        assertEquals("/uploads/2026/12/report.pdf", parsed.url)
+        assertEquals("周报.pdf", parsed.name)
+
+        val encoded = encodeFileParam("周报 2026.pdf")
+        val round = parseFileContent("/uploads/a.pdf?name=$encoded")
+        assertEquals("/uploads/a.pdf", round.url)
+        assertEquals("周报 2026.pdf", round.name)
+    }
+
+    @Test
+    fun registerRequestAndPresenceFrameSerialize() {
+        val text = json.encodeToString(RegisterRequest.serializer(), RegisterRequest("u1", "secret1", "用户一"))
+        assertTrue(text.contains("\"username\":\"u1\""))
+        assertTrue(text.contains("\"nickname\":\"用户一\""))
+        val frame = json.decodeFromString(PresenceFrame.serializer(), """{"type":"presence","userId":8,"online":true}""")
+        assertEquals(8L, frame.userId)
+        assertTrue(frame.online)
+    }
+
+    @Test
+    fun fileMessagePreviewUsesPlaceholder() {
+        assertEquals("[文件]", ConversationDto(id = 1, lastMessageType = "file").previewText())
+    }
 }
