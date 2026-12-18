@@ -1,0 +1,109 @@
+name: 缺陷报告
+description: 报告可复现的功能异常，帮助我们定位并修复
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认：
+        - 已搜索现有 Issue / Discussion，没有重复；
+        - **安全问题不要在这里提交**，请按 [SECURITY.md](https://github.com/modern-day-team/Modernchat-mobile/blob/main/SECURITY.md) 的私密渠道报告。
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issue / Discussion，确认不是重复问题
+          required: true
+        - label: 这不是安全漏洞（安全漏洞走 SECURITY.md 的私密渠道）
+          required: true
+        - label: 我同意遵守本项目的 CODE_OF_CONDUCT.md
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      description: 应用「关于」显示的版本，或 `git rev-parse --short HEAD`
+      placeholder: 1.0.0 / b908bd0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: build
+    attributes:
+      label: 构建类型
+      options:
+        - Debug APK
+        - Release APK（正式签名）
+        - Release APK（内部验证 / debug 签名）
+        - 其他（请在补充信息中说明）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响模块
+      multiple: true
+      options:
+        - 登录与账号（含两步验证）
+        - 会话列表 / 通讯录
+        - 聊天收发 / 消息交互
+        - 图片 / 语音 / 视频 / 文件
+        - 群聊与 @提醒
+        - 搜索 / 转发
+        - 本地缓存 / WebSocket 连接
+        - 构建 / 打包 / 部署
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从干净状态开始，写出最小、可重复的步骤
+      placeholder: |
+        1. 用测试账号登录
+        2. 进入「...」
+        3. 点击「...」
+        4. 出现异常
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境信息
+      description: 设备 / 模拟器、Android 版本、后端地址（请勿贴真实服务器地址与令牌）
+      placeholder: |
+        设备：MuMu 模拟器 / Pixel 7 / ...
+        Android：12 / 14
+        后端：mock-server / 自建部署（地址已打码）
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图 / 录屏
+      description: 可拖入截图或粘贴日志。**请先删除密码、令牌、Cookie、消息正文、服务器地址等敏感信息。**
+    validations:
+      required: false
