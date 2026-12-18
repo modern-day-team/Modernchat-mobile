@@ -50,6 +50,7 @@ internal class QrLoginPage : Pager() {
 
     override fun created() {
         super.created()
+        ChatRuntime.restoreFromPrefs()
         // 深色模式跟随
         McColor.applyDark(Prefs.get(AppConfig.PREF_DARK_MODE) == "1")
     }

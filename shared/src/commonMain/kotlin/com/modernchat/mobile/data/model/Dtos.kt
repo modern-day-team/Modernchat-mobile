@@ -26,6 +26,13 @@ data class LoginRequest(
 )
 
 @Serializable
+data class RegisterRequest(
+    val username: String,
+    val password: String,
+    val nickname: String,
+)
+
+@Serializable
 data class LoginResponse(
     val token: String,
     val user: UserDto,
@@ -66,7 +73,7 @@ data class ConversationDto(
     }
 
     fun displayColor(): String {
-        return peer?.avatarColor?.takeIf { it.isNotBlank() } ?: "#3B7BF6"
+        return peer?.avatarColor?.takeIf { it.isNotBlank() } ?: "#5B5BD6"
     }
 
     fun previewText(): String {
@@ -74,12 +81,84 @@ data class ConversationDto(
             "image" -> "[图片]"
             "audio" -> "[语音]"
             "video" -> "[视频]"
+            "file" -> "[文件]"
             "sticker" -> "[表情]"
             "recalled" -> "消息已撤回"
             else -> lastMessagePreview
         }
         return if (text.length > 30) text.take(30) + "…" else text
     }
+}
+
+/**
+ * 文件消息 content 约定（与 Web 端一致）：
+ * `url` 或 `url?name=<URL 编码文件名>` 或 `url&name=...`。
+ */
+data class FileContent(val url: String, val name: String)
+
+/** 解析文件消息 content，返回可下载的 URL 与展示文件名 */
+fun parseFileContent(content: String): FileContent {
+    val raw = content.trim()
+    if (raw.isEmpty()) return FileContent("", "文件")
+    val marker = "name="
+    val idx = raw.lastIndexOf(marker)
+    if (idx <= 0) {
+        val base = raw.substringBefore('?').ifEmpty { raw }
+        val name = base.substringAfterLast('/').ifEmpty { "文件" }
+        return FileContent(raw, name)
+    }
+    val sep = raw[idx - 1]
+    if (sep != '?' && sep != '&') {
+        return FileContent(raw, raw.substringAfterLast('/').ifEmpty { "文件" })
+    }
+    val url = raw.substring(0, idx - 1)
+    val name = decodePercent(raw.substring(idx + marker.length))
+    return FileContent(url, name.ifEmpty { "文件" })
+}
+
+/** 按 encodeURIComponent 语义编码文件名，供文件消息 content 使用 */
+fun encodeFileParam(name: String): String {
+    val sb = StringBuilder()
+    for (b in name.encodeToByteArray()) {
+        val v = b.toInt() and 0xFF
+        val c = v.toChar()
+        if ((c.isLetterOrDigit() && v < 128) || c in "-_.~") {
+            sb.append(c)
+        } else {
+            sb.append('%')
+            sb.append("0123456789ABCDEF"[v shr 4])
+            sb.append("0123456789ABCDEF"[v and 0x0F])
+        }
+    }
+    return sb.toString()
+}
+
+private fun decodePercent(input: String): String {
+    val sb = StringBuilder()
+    val bytes = ArrayList<Byte>()
+    fun flush() {
+        if (bytes.isNotEmpty()) {
+            sb.append(bytes.toByteArray().decodeToString())
+            bytes.clear()
+        }
+    }
+    var i = 0
+    while (i < input.length) {
+        val c = input[i]
+        if (c == '%' && i + 2 < input.length) {
+            val v = input.substring(i + 1, i + 3).toIntOrNull(16)
+            if (v != null) {
+                bytes.add(v.toByte())
+                i += 3
+                continue
+            }
+        }
+        flush()
+        sb.append(c)
+        i++
+    }
+    flush()
+    return sb.toString()
 }
 
 @Serializable
@@ -493,6 +572,14 @@ data class InviteJoinResult(
     val ok: Boolean = true,
     val convId: Long = 0,
     val alreadyMember: Boolean = false,
+)
+
+/** WS 下行 presence 帧：好友上下线 */
+@Serializable
+data class PresenceFrame(
+    val type: String = "presence",
+    val userId: Long = 0,
+    val online: Boolean = false,
 )
 
 /** WS 下行 delivered 帧 */

@@ -30,6 +30,7 @@ import com.modernchat.mobile.data.model.ReadRequest
 import com.modernchat.mobile.data.model.OwnerTransferRequest
 import com.modernchat.mobile.data.model.QrStartResponse
 import com.modernchat.mobile.data.model.QrStatusResponse
+import com.modernchat.mobile.data.model.RegisterRequest
 import com.modernchat.mobile.data.model.ReportRequest
 import com.modernchat.mobile.data.model.SearchHitDto
 import com.modernchat.mobile.data.model.SessionViewDto
@@ -109,6 +110,20 @@ object ApiClient {
         val response = http.post("${base(baseUrl)}/api/auth/login") {
             contentType(ContentType.Application.Json)
             setBody(LoginRequest(username = username, password = password))
+        }
+        return response.decodeOrThrow()
+    }
+
+    /** 注册并自动登录（POST /api/auth/register，免鉴权） */
+    suspend fun register(
+        baseUrl: String,
+        username: String,
+        password: String,
+        nickname: String,
+    ): LoginResponse {
+        val response = http.post("${base(baseUrl)}/api/auth/register") {
+            contentType(ContentType.Application.Json)
+            setBody(RegisterRequest(username = username, password = password, nickname = nickname))
         }
         return response.decodeOrThrow()
     }

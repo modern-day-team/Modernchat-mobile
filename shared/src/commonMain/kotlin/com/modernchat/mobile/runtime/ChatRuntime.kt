@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.concurrent.Volatile
 
 /**
  * 全局会话运行时：持有登录态、网络与 WebSocket 连接，页面只做渲染与状态订阅。
@@ -31,6 +33,9 @@ object ChatRuntime {
     var baseUrl: String = AppConfig.DEFAULT_BASE_URL
     var token: String = ""
     var me: UserDto? = null
+    /** 当前正在查看的会话 id（用于判断是否弹出新消息通知），由 ChatPage 维护 */
+    @Volatile
+    var activeConvId: Long = 0L
 
     val loggedIn: Boolean
         get() = token.isNotBlank()
@@ -40,9 +45,16 @@ object ChatRuntime {
     private val connectionListeners = mutableListOf<(Boolean) -> Unit>()
     private val expiredListeners = mutableListOf<(String) -> Unit>()
 
+    /** 好友在线快照（由 WS presence 帧增量维护，写时复制保证读取线程安全） */
+    @Volatile
+    private var onlineSnapshot: Set<Long> = emptySet()
+
     private val socket = ChatSocket(
         scope = scope,
-        onFrame = { frame -> frameListeners.toList().forEach { it(frame) } },
+        onFrame = { frame ->
+            if (frame["type"]?.jsonPrimitive?.content == "presence") updatePresence(frame)
+            frameListeners.toList().forEach { it(frame) }
+        },
         onConnectionChanged = { connected -> connectionListeners.toList().forEach { it(connected) } },
         onTerminal = { reason -> handleSessionExpired(reason) },
     )
@@ -62,10 +74,53 @@ object ChatRuntime {
         return result.user
     }
 
+    suspend fun register(baseUrl: String, username: String, password: String, nickname: String): UserDto {
+        val result = ApiClient.register(baseUrl, username, password, nickname)
+        this.baseUrl = baseUrl.trimEnd('/')
+        token = result.token
+        me = result.user
+        return result.user
+    }
+
+    // ---- 在线状态 ----
+
+    fun isOnline(userId: Long): Boolean = onlineSnapshot.contains(userId)
+
+    fun onlineUsers(): Set<Long> = onlineSnapshot
+
+    private fun updatePresence(frame: JsonObject) {
+        val uid = frame["userId"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
+        val online = frame["online"]?.jsonPrimitive?.content == "true"
+        onlineSnapshot = if (online) onlineSnapshot + uid else onlineSnapshot - uid
+    }
+
+    private fun clearPresence() {
+        onlineSnapshot = emptySet()
+    }
+
     fun restore(baseUrl: String, token: String, user: UserDto?) {
         this.baseUrl = baseUrl.trimEnd('/')
         this.token = token
         me = user
+    }
+
+    /** 从本地存储恢复登录态（H5 整页跳转后内存会重置）；已登录时为空操作 */
+    fun restoreFromPrefs() {
+        if (loggedIn) return
+        val savedToken = com.modernchat.mobile.storage.Prefs.get(AppConfig.PREF_TOKEN)
+        if (savedToken.isBlank()) return
+        val userJson = com.modernchat.mobile.storage.Prefs.get(AppConfig.PREF_USER)
+        val user = if (userJson.isBlank()) {
+            null
+        } else {
+            runCatching { ApiClient.json.decodeFromString(UserDto.serializer(), userJson) }.getOrNull()
+        }
+        restore(
+            baseUrl = com.modernchat.mobile.storage.Prefs.get(AppConfig.PREF_BASE_URL)
+                .ifBlank { com.modernchat.mobile.platform.defaultBaseUrl() },
+            token = savedToken,
+            user = user,
+        )
     }
 
     fun connect() {
@@ -75,12 +130,14 @@ object ChatRuntime {
 
     fun disconnect() {
         socket.disconnect()
+        clearPresence()
     }
 
     fun clearSession() {
         disconnect()
         token = ""
         me = null
+        activeConvId = 0L
     }
 
     /** 调用服务端 logout（免鉴权）后清本地登录态 */

@@ -27,3 +27,4 @@ rootProject.name = "ModernChatMobile"
 
 include(":shared")
 include(":androidApp")
+include(":h5App")

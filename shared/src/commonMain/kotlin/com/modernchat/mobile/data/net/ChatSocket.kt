@@ -125,6 +125,17 @@ class ChatSocket(
             onTerminal(reason)
             return
         }
+        if (type == "error") {
+            val reason = obj["reason"]?.jsonPrimitive?.content ?: ""
+            val authError = reason.contains("鉴权") || reason.contains("登录") ||
+                reason.contains("过期") || reason.contains("unauthor", ignoreCase = true) ||
+                reason.contains("token", ignoreCase = true)
+            if (authError) {
+                terminal = true
+                onTerminal(reason.ifEmpty { "登录已失效，请重新登录" })
+                return
+            }
+        }
         onFrame(obj)
     }
 

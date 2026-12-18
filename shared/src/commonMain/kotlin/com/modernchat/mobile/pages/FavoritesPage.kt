@@ -35,6 +35,7 @@ internal class FavoritesPage : Pager() {
 
     override fun created() {
         super.created()
+        ChatRuntime.restoreFromPrefs()
         darkMode = Prefs.get(AppConfig.PREF_DARK_MODE) == "1"
         McColor.applyDark(darkMode)
     }

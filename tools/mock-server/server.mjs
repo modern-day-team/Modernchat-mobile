@@ -12,6 +12,7 @@ import { WebSocketServer } from 'ws'
 const __dirname = pathModule.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 8080)
 const TOKEN = 'mock-token'
+const registeredUsers = new Set(['alice'])
 
 const me = { id: 7, username: 'alice', nickname: '小明', avatarColor: '#0052D9', avatar: '', avatarThumb: '', role: 'user' }
 const peerBob = { id: 8, username: 'bob', nickname: '小红', avatarColor: '#FF7A45', avatar: '', avatarThumb: '' }
@@ -97,7 +98,13 @@ for (const conv of conversations) {
 
 function sendJson(res, status, body) {
   const text = JSON.stringify(body)
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text) })
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  })
   res.end(text)
 }
 
@@ -129,6 +136,16 @@ const server = http.createServer(async (req, res) => {
   const path = url.pathname
   console.log(`[mock] ${req.method} ${path}${url.search} auth=${req.headers.authorization ? 'yes' : 'no'}`)
 
+  // CORS 预检（H5 桌面端跨端口联调需要）
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Client-Platform, X-Client-Type, X-Client-Version',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    })
+    return res.end()
+  }
+
   // 示例图片（App 的 Glide 加载不带 Bearer，本地联调放行）
   if (path === '/uploads/mock/sample.png') {
     const png = fs.readFileSync(pathModule.join(__dirname, 'assets', 'sample.png'))
@@ -141,7 +158,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (path === '/api/site') {
-    return sendJson(res, 200, { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maxMessageLength: 2000, recallMinutes: 2 })
+    return sendJson(res, 200, {
+      name: 'ModernChat',
+      allowRegister: true,
+      maintenanceMode: false,
+      requireInviteCode: false,
+      requireEmail: false,
+      requireEmailVerify: false,
+      maxMessageLength: 2000,
+      recallMinutes: 2,
+      maxImageMB: 8,
+      maxFileMB: 20,
+    })
   }
 
   if (path === '/api/auth/login' && req.method === 'POST') {
@@ -153,6 +181,23 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 401, { error: '用户名或密码错误' })
     }
   return sendJson(res, 200, { token: TOKEN, user: { ...me, nickname: body.username === 'alice' ? me.nickname : body.username } })
+  }
+
+  // 注册并自动登录（mock 单用户，注册后更新 me 的账号与昵称）
+  if (path === '/api/auth/register' && req.method === 'POST') {
+    const body = await readBody(req)
+    const username = String(body.username || '').trim()
+    const password = String(body.password || '')
+    const nickname = String(body.nickname || '').trim() || username
+    if (!username || !password) return sendJson(res, 400, { error: '账号和密码不能为空' })
+    if (password.length < 6) return sendJson(res, 400, { error: '密码至少 6 位' })
+    if (registeredUsers.has(username) && username !== 'alice') {
+      return sendJson(res, 409, { error: '用户名已被注册' })
+    }
+    registeredUsers.add(username)
+    me.username = username
+    me.nickname = nickname
+    return sendJson(res, 200, { token: TOKEN, user: { ...me } })
   }
 
   // ---- 扫码登录（免鉴权；手机端确认端联调用）----
@@ -481,6 +526,12 @@ wss.on('connection', (socket, req) => {
     socket.close(1008, 'unauthorized')
     return
   }
+
+  // 模拟好友上下线：连接时推送在线，断开后通知其余连接离线
+  socket.send(JSON.stringify({ type: 'presence', userId: 8, online: true }))
+  socket.on('close', () => {
+    broadcast({ type: 'presence', userId: 8, online: false })
+  })
 
   socket.on('message', (raw) => {
     let frame

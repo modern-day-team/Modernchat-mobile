@@ -45,6 +45,7 @@ internal class GroupCreateSheet : Pager() {
 
     override fun created() {
         super.created()
+        ChatRuntime.restoreFromPrefs()
         // 深色模式跟随（Theme.applyDark 重建色板）
         McColor.applyDark(Prefs.get(AppConfig.PREF_DARK_MODE) == "1")
         loadFriends()

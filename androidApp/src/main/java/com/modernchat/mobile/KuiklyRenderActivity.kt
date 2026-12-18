@@ -1,16 +1,22 @@
 package com.modernchat.mobile
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import com.modernchat.mobile.adapter.FilePickerModule
 import com.modernchat.mobile.adapter.ImagePickerModule
 import com.modernchat.mobile.adapter.MediaModule
+import com.modernchat.mobile.adapter.NotificationModule
 import com.modernchat.mobile.adapter.KRImageAdapter
 import com.modernchat.mobile.adapter.KRLogAdapter
 import com.modernchat.mobile.adapter.KRRouterAdapter
@@ -46,6 +52,13 @@ class KuiklyRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorD
         }
         ViewCompat.requestApplyInsets(container)
 
+        // Android 13+ 通知权限（拒绝也不影响应用内通知条）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATION_PERMISSION)
+        }
+
         initAdapters()
         delegator.onAttach(container, "", pageName, createPageData())
     }
@@ -67,21 +80,24 @@ class KuiklyRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorD
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == ImagePickerModule.REQUEST_CODE) {
-            ImagePickerModule.handleResult(this, resultCode, data)
+        when (requestCode) {
+            ImagePickerModule.REQUEST_CODE -> ImagePickerModule.handleResult(this, resultCode, data)
+            FilePickerModule.REQUEST_CODE -> FilePickerModule.handleResult(this, resultCode, data)
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == MediaModule.REQUEST_AUDIO_PERMISSION) {
-            MediaModule.onPermissionResult(grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            MediaModule.onPermissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         }
     }
 
-    /** 注册自定义原生模块（相册选图、媒体等） */
+    /** 注册自定义原生模块（相册选图、文件选择、系统通知、媒体等） */
     override fun registerExternalModule(kuiklyRenderExport: IKuiklyRenderExport) {
         kuiklyRenderExport.moduleExport("ImagePickerModule") { ImagePickerModule() }
+        kuiklyRenderExport.moduleExport("FilePickerModule") { FilePickerModule() }
+        kuiklyRenderExport.moduleExport("NotificationModule") { NotificationModule() }
         kuiklyRenderExport.moduleExport("MediaModule") { MediaModule() }
     }
 
@@ -120,6 +136,7 @@ class KuiklyRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorD
         private const val KEY_PAGE_DATA = "pageData"
         private const val KEY_APP_ID = "appId"
         private const val BUILD_APP_ID = 1
+        private const val REQUEST_NOTIFICATION_PERMISSION = 0x4D45
 
         /** 宿主未指定页面时加载的默认页面，与 shared 中 @Page("router") 对应 */
         private const val DEFAULT_PAGE = "router"

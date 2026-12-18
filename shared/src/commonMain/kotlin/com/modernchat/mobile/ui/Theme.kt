@@ -17,8 +17,7 @@ var primaryGradient = arrayOf(
 
 /**
  * 全局设计令牌：配色 / 阴影统一放这里，页面与组件只引用语义色。
- * 色值对齐项目跨端统一色板（docs/frontend/UI设计方案.md §3.0）：
- * 品牌主色 #0052D9、页面底色 #F7F8FA、主文字 #141821、危险 #D64949、成功 #2BA471。
+ * 原创靛蓝品牌色板：品牌主色 #5B5BD6、页面底色 #F7F8FA、主文字 #141821、危险 #D64949、成功 #2BA471。
  *
  * 深色模式：页面在 created() 时调 McColor.applyDark(Prefs.get(PREF_DARK_MODE) == "1")，
  * 色板在 body/attr 构建前生效；页面内切换开关时也会即时重放令牌。
@@ -47,10 +46,10 @@ object McColor {
     )
 
     private val light = Tokens(
-        primary = Color(0xFF0052D9),
-        primaryDark = Color(0xFF0040BF),
-        primaryDeep = Color(0xFF0033A8),
-        primarySoft = Color(0xFFE8F0FE),
+        primary = Color(0xFF5B5BD6),
+        primaryDark = Color(0xFF4747B8),
+        primaryDeep = Color(0xFF36369A),
+        primarySoft = Color(0xFFECECFB),
         background = Color(0xFFF7F8FA),
         card = Color(0xFFFFFFFF),
         text = Color(0xFF141821),
@@ -63,16 +62,16 @@ object McColor {
         warning = Color(0xFFFF9500),
         shadowTopBar = BoxShadow(0f, 1f, 2f, Color(0x0D0F172A)),
         shadowCard = BoxShadow(0f, 2f, 6f, Color(0x0F0F172A)),
-        shadowButton = BoxShadow(0f, 4f, 10f, Color(0x330052D9)),
-        shadowBubble = BoxShadow(0f, 2f, 6f, Color(0x1A0052D9)),
+        shadowButton = BoxShadow(0f, 4f, 10f, Color(0x335B5BD6)),
+        shadowBubble = BoxShadow(0f, 2f, 6f, Color(0x1A5B5BD6)),
     )
 
     private val dark = Tokens(
-        // 暗色下品牌色更亮（微信蓝紫）
-        primary = Color(0xFF3B7BF6),
-        primaryDark = Color(0xFF2F66CF),
-        primaryDeep = Color(0xFF274F9E),
-        primarySoft = Color(0xFF1E2A45),
+        // 暗色下品牌靛蓝更亮
+        primary = Color(0xFF8A8AF0),
+        primaryDark = Color(0xFF6F6FDB),
+        primaryDeep = Color(0xFF5555B8),
+        primarySoft = Color(0xFF23234A),
         background = Color(0xFF121212),
         card = Color(0xFF1E1E1E),
         text = Color(0xFFE6E6E6),

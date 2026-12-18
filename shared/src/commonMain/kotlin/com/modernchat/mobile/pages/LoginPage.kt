@@ -4,6 +4,7 @@ import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.model.UserDto
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.data.net.ApiException
+import com.modernchat.mobile.platform.defaultBaseUrl
 import com.modernchat.mobile.util.runOnKuikly
 import com.modernchat.mobile.runtime.ChatRuntime
 import com.modernchat.mobile.storage.Prefs
@@ -15,6 +16,8 @@ import com.tencent.kuikly.core.base.Color
 import com.tencent.kuikly.core.base.Direction
 import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
+import com.tencent.kuikly.core.base.event.layoutFrameDidChange
+import com.tencent.kuikly.core.layout.FlexDirection
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
 import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
@@ -25,7 +28,7 @@ import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
 
 /**
- * 登录页（用户名密码；二维码确认端与 2FA 后续补）。
+ * 登录页（用户名密码 + 注册入口 + 扫码登录确认端）。
  *
  * 注意：Kuikly 的 body() 只在页面创建时执行一次，动态内容必须写在 attr{} 里，
  * 才能通过 observable 绑定触发局部更新。
@@ -33,15 +36,17 @@ import com.tencent.kuikly.core.views.View
 @Page("Login")
 internal class LoginPage : Pager() {
 
-    internal var baseUrl by observable(AppConfig.DEFAULT_BASE_URL)
+    internal var baseUrl by observable(defaultBaseUrl())
     internal var username by observable("")
     internal var password by observable("")
     internal var loggingIn by observable(false)
     internal var error by observable("")
+    internal var viewportWidth by observable(0f)
 
     override fun created() {
         super.created()
-        baseUrl = Prefs.get(AppConfig.PREF_BASE_URL).ifBlank { AppConfig.DEFAULT_BASE_URL }
+        viewportWidth = pagerData.pageViewWidth
+        baseUrl = Prefs.get(AppConfig.PREF_BASE_URL).ifBlank { defaultBaseUrl() }
     }
 
     override fun pageDidAppear() {
@@ -49,6 +54,12 @@ internal class LoginPage : Pager() {
         // 从「扫码登录」确认成功返回：已登录用户直接回主界面（Home）
         if (QrLoginPage.returnToMainAfterConfirm) {
             QrLoginPage.returnToMainAfterConfirm = false
+            acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
+            return
+        }
+        // 从注册页注册成功返回：同样直接回主界面
+        if (RegisterPage.returnToMainAfterSuccess) {
+            RegisterPage.returnToMainAfterSuccess = false
             acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
         }
     }
@@ -58,126 +69,147 @@ internal class LoginPage : Pager() {
         return {
             attr {
                 backgroundColor(McColor.background)
-                flexDirectionColumn()
+                flexDirection(if (ctx.viewportWidth >= 900f) FlexDirection.ROW else FlexDirection.COLUMN)
+                justifyContentCenter()
+                alignItemsCenter()
+                padding(24f)
+            }
+            event {
+                layoutFrameDidChange { frame ->
+                    if (frame.width > 0f && frame.width != ctx.viewportWidth) {
+                        ctx.viewportWidth = frame.width
+                    }
+                }
             }
 
+            // 品牌区：渐变 Logo + 应用名 + 标语
             View {
                 attr {
-                    flex(1f)
-                    justifyContentCenter()
+                    flexDirectionColumn()
+                    alignItemsCenter()
+                    if (ctx.viewportWidth >= 900f) {
+                        marginRight(64f)
+                    } else {
+                        marginBottom(28f)
+                    }
+                }
+                View {
+                    attr {
+                        width(72f)
+                        height(72f)
+                        borderRadius(20f)
+                        backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                        boxShadow(McColor.shadowButton)
+                        allCenter()
+                    }
+                    Text {
+                        attr {
+                            text("M")
+                            fontSize(34f)
+                            fontWeightBold()
+                            color(Color.WHITE)
+                        }
+                    }
+                }
+                Text {
+                    attr {
+                        text("ModernChat")
+                        fontSize(24f)
+                        fontWeightBold()
+                        color(McColor.text)
+                        marginTop(16f)
+                    }
+                }
+                Text {
+                    attr {
+                        text("随时随地，连接团队消息")
+                        fontSize(13f)
+                        color(McColor.textSub)
+                        marginTop(6f)
+                    }
+                }
+            }
+
+            // 登录卡片
+            View {
+                attr {
+                    width(if (ctx.viewportWidth >= 520f) 420f else (ctx.viewportWidth - 48f).coerceAtLeast(260f))
+                    backgroundColor(McColor.card)
+                    borderRadius(20f)
+                    boxShadow(McColor.shadowCard)
                     padding(24f)
                 }
-
-                // 品牌区：渐变 Logo + 应用名 + 标语
-                View {
+                Text {
                     attr {
-                        flexDirectionColumn()
-                        alignItemsCenter()
-                        marginBottom(32f)
+                        text("欢迎回来")
+                        fontSize(18f)
+                        fontWeightBold()
+                        color(McColor.text)
                     }
-                    View {
-                        attr {
-                            width(72f)
-                            height(72f)
-                            borderRadius(20f)
-                            backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
-                            boxShadow(McColor.shadowButton)
-                            allCenter()
-                        }
-                        Text {
-                            attr {
-                                text("M")
-                                fontSize(34f)
-                                fontWeightBold()
-                                color(Color.WHITE)
-                            }
-                        }
+                }
+                Text {
+                    attr {
+                        text("登录你的账号以继续")
+                        fontSize(12f)
+                        color(McColor.textSub)
+                        marginTop(4f)
+                        marginBottom(20f)
                     }
-                    Text {
-                        attr {
-                            text("ModernChat")
-                            fontSize(24f)
-                            fontWeightBold()
-                            color(McColor.text)
-                            marginTop(16f)
-                        }
-                    }
-                    Text {
-                        attr {
-                            text("随时随地，连接团队消息")
-                            fontSize(13f)
-                            color(McColor.textSub)
-                            marginTop(6f)
-                        }
+                }
+                loginInput("服务器地址，默认 ${defaultBaseUrl()}") { ctx.updateServer(it) }
+                loginInput("账号") { ctx.username = it }
+                loginInput("密码", isPassword = true) { ctx.password = it }
+
+                // 错误提示：靠 attr 绑定空/非空来显隐，避免 body 级别的条件分支
+                Text {
+                    attr {
+                        text(ctx.error.ifEmpty { " " })
+                        fontSize(13f)
+                        color(McColor.danger)
+                        marginBottom(8f)
+                        opacity(if (ctx.error.isEmpty()) 0f else 1f)
                     }
                 }
 
-                // 登录卡片
-                View {
+                mcPrimaryButton(
+                    text = if (ctx.loggingIn) "登录中…" else "登录",
+                    enabled = !ctx.loggingIn,
+                    onClick = { ctx.doLogin() },
+                )
+                Text {
                     attr {
-                        backgroundColor(McColor.card)
-                        borderRadius(20f)
-                        boxShadow(McColor.shadowCard)
-                        padding(24f)
+                        text("服务器 · ${ctx.baseUrl}")
+                        fontSize(11f)
+                        color(McColor.textHint)
+                        marginTop(12f)
                     }
-                    Text {
-                        attr {
-                            text("欢迎回来")
-                            fontSize(18f)
-                            fontWeightBold()
-                            color(McColor.text)
-                        }
-                    }
-                    Text {
-                        attr {
-                            text("登录你的账号以继续")
-                            fontSize(12f)
-                            color(McColor.textSub)
-                            marginTop(4f)
-                            marginBottom(20f)
-                        }
-                    }
-                    loginInput("服务器地址，默认 ${AppConfig.DEFAULT_BASE_URL}") { ctx.updateServer(it) }
-                    loginInput("账号") { ctx.username = it }
-                    loginInput("密码", isPassword = true) { ctx.password = it }
+                }
 
-                    // 错误提示：靠 attr 绑定空/非空来显隐，避免 body 级别的条件分支
-                    Text {
-                        attr {
-                            text(ctx.error.ifEmpty { " " })
-                            fontSize(13f)
-                            color(McColor.danger)
-                            marginBottom(8f)
-                            opacity(if (ctx.error.isEmpty()) 0f else 1f)
-                        }
+                // 注册入口
+                Text {
+                    attr {
+                        text("还没有账号？立即注册")
+                        fontSize(14f)
+                        color(McColor.primary)
+                        marginTop(16f)
+                        textAlignCenter()
                     }
-
-                    mcPrimaryButton(
-                        text = if (ctx.loggingIn) "登录中…" else "登录",
-                        enabled = !ctx.loggingIn,
-                        onClick = { ctx.doLogin() },
-                    )
-                    Text {
-                        attr {
-                            text("服务器 · ${ctx.baseUrl}")
-                            fontSize(11f)
-                            color(McColor.textHint)
-                            marginTop(12f)
-                        }
+                    event {
+                        click { ctx.openRegister() }
                     }
+                }
 
-                    // 扫码登录入口（文字按钮）
-                    Text {
-                        attr {
-                            text("扫码登录（确认电脑端登录）")
-                            fontSize(14f)
-                            color(McColor.primary)
-                            marginTop(16f)
-                            textAlignCenter()
-                        }
-                        event {
-                            click { ctx.openQrLogin() }
-                        }
+                // 扫码登录入口（文字按钮）
+                Text {
+                    attr {
+                        text("扫码登录（确认电脑端登录）")
+                        fontSize(14f)
+                        color(McColor.primary)
+                        marginTop(12f)
+                        textAlignCenter()
+                    }
+                    event {
+                        click { ctx.openQrLogin() }
                     }
                 }
             }
@@ -227,13 +259,23 @@ internal class LoginPage : Pager() {
         loggingIn = false
         error = ""
         ChatRuntime.connect()
-        // 回到会话列表页，由它的 pageDidAppear 拉取数据
-        acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
+        if (pageData.params.optString("is_H5") == "1") {
+            // 桌面浏览器：同标签页替换导航到首页，由首页从 localStorage 恢复会话
+            acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("router", JSONObject())
+        } else {
+            // 回到会话列表页，由它的 pageDidAppear 拉取数据
+            acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
+        }
     }
 
     /** 打开扫码登录确认页（手机端作为确认端） */
     internal fun openQrLogin() {
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("QrLogin", JSONObject())
+    }
+
+    /** 打开注册页 */
+    internal fun openRegister() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Register", JSONObject())
     }
 }
 

@@ -6,8 +6,11 @@ import com.modernchat.mobile.data.model.WsMessageFrame
 import com.modernchat.mobile.data.model.ChatCardDto
 import com.modernchat.mobile.data.model.ChatCardItemDto
 import com.modernchat.mobile.data.model.SearchHitDto
+import com.modernchat.mobile.data.model.encodeFileParam
+import com.modernchat.mobile.data.model.parseFileContent
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.config.AppConfig
+import com.modernchat.mobile.platform.FilePickerModule
 import com.modernchat.mobile.platform.formatTimestamp
 import com.modernchat.mobile.platform.newClientMsgId
 import com.modernchat.mobile.util.runOnKuikly
@@ -16,9 +19,11 @@ import com.modernchat.mobile.storage.ChatCache
 import com.modernchat.mobile.storage.Prefs
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.colorFromHex
+import com.modernchat.mobile.ui.isWide
 import com.modernchat.mobile.ui.mcAvatar
 import com.modernchat.mobile.ui.mcTopBar
 import com.modernchat.mobile.ui.primaryGradient
+import com.modernchat.mobile.ui.centeredPadding
 import com.tencent.kuikly.core.annotations.Page
 import com.tencent.kuikly.core.base.Color
 import com.tencent.kuikly.core.base.ColorStop
@@ -26,7 +31,9 @@ import com.tencent.kuikly.core.base.Direction
 import com.tencent.kuikly.core.base.ViewBuilder
 import com.tencent.kuikly.core.base.ViewContainer
 import com.tencent.kuikly.core.base.ViewRef
+import com.tencent.kuikly.core.base.event.layoutFrameDidChange
 import com.tencent.kuikly.core.directives.vfor
+import com.tencent.kuikly.core.layout.FlexDirection
 import com.tencent.kuikly.core.layout.FlexPositionType
 import com.modernchat.mobile.util.McLog
 import com.tencent.kuikly.core.module.RouterModule
@@ -64,6 +71,12 @@ internal class ChatPage : Pager() {
     internal var convId by observable(0L)
     internal var title by observable("")
     internal var myId by observable(0L)
+    /** 单聊对端 id 与在线状态（来自 WS presence 帧） */
+    internal var peerId by observable(0L)
+    internal var peerOnline by observable(false)
+    /** 页面宽度（响应式布局）与附件面板开关 */
+    internal var viewportWidth by observable(0f)
+    internal var showAttachSheet by observable(false)
     internal var input by observable("")
     internal var hasMore by observable(false)
     internal var loadingMore by observable(false)
@@ -143,13 +156,24 @@ internal class ChatPage : Pager() {
                 "typing" -> onTypingFrame(frame)
                 "user_change" -> onUserChangeFrame(frame)
                 "message_admin_deleted" -> onAdminDeletedFrame(frame)
+                "presence" -> onPresenceFrame(frame)
                 else -> Unit
             }
         }
     }
 
+    private fun onPresenceFrame(frame: JsonObject) {
+        val uid = frame["userId"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
+        if (uid != peerId) return
+        peerOnline = frame["online"]?.jsonPrimitive?.content == "true"
+    }
+
     override fun created() {
         super.created()
+        viewportWidth = pagerData.pageViewWidth
+        // H5 整页跳转后内存状态会重置，这里从 Prefs 恢复会话；Android 已登录时为空操作
+        ChatRuntime.restoreFromPrefs()
+        if (ChatRuntime.loggedIn) ChatRuntime.connect()
         // 深色模式跟随（Theme.applyDark 重建色板）
         McColor.applyDark(Prefs.get(AppConfig.PREF_DARK_MODE) == "1")
         convId = pageData.params.optInt("convId", 0).toLong()
@@ -159,8 +183,12 @@ internal class ChatPage : Pager() {
         announcement = pageData.params.optString("announcement", "")
         lastReadId = pageData.params.optInt("lastReadId", 0).toLong()
         myId = ChatRuntime.me?.id ?: 0L
+        peerId = pageData.params.optInt("peerId", 0).toLong()
+        if (peerId > 0) peerOnline = ChatRuntime.isOnline(peerId)
+        // 记录当前会话，主界面据此判断是否弹新消息通知
+        ChatRuntime.activeConvId = convId
         ChatRuntime.addFrameListener(frameListener)
-        // 拉会话详情（群主 / 全员禁言状态）
+        // 拉会话详情（群主 / 全员禁言状态 / 单聊对端在线状态）
         ChatRuntime.io {
             runCatching { ChatRuntime.loadConversations() }
                 .onSuccess { list ->
@@ -168,6 +196,10 @@ internal class ChatPage : Pager() {
                         list.firstOrNull { it.id == convId }?.let {
                             convOwnerId = it.ownerId ?: 0L
                             muteAll = it.muteAll
+                            if (peerId <= 0 && it.peer != null) {
+                                peerId = it.peer.id
+                                peerOnline = ChatRuntime.isOnline(it.peer.id)
+                            }
                         }
                     }
                 }
@@ -190,6 +222,12 @@ internal class ChatPage : Pager() {
                     com.modernchat.mobile.platform.MediaModule()
             },
         )
+        registerModule(
+            FilePickerModule.MODULE_NAME,
+            object : com.tencent.kuikly.core.pager.IModuleCreator {
+                override fun createModule(): com.tencent.kuikly.core.module.Module = FilePickerModule()
+            },
+        )
         return super.createExternalModules() ?: mutableMapOf()
     }
 
@@ -209,6 +247,7 @@ internal class ChatPage : Pager() {
     override fun pageWillDestroy() {
         super.pageWillDestroy()
         ChatRuntime.removeFrameListener(frameListener)
+        if (ChatRuntime.activeConvId == convId) ChatRuntime.activeConvId = 0L
         persistMessages()
         saveDraft()
     }
@@ -220,6 +259,13 @@ internal class ChatPage : Pager() {
                 backgroundColor(McColor.background)
                 flexDirectionColumn()
             }
+            event {
+                layoutFrameDidChange { frame ->
+                    if (frame.width > 0f && frame.width != ctx.viewportWidth) {
+                        ctx.viewportWidth = frame.width
+                    }
+                }
+            }
 
             val memberAction: (() -> Unit)? = if (ctx.convType == 2) {
                 { ctx.openMembers() }
@@ -228,6 +274,13 @@ internal class ChatPage : Pager() {
             }
             mcTopBar(
                 title = ctx.title,
+                subtitle = {
+                    when {
+                        ctx.convType != 1 -> ""
+                        ctx.peerOnline -> "在线"
+                        else -> "离线"
+                    }
+                },
                 showBack = true,
                 onBack = { ctx.close() },
                 rightText = if (ctx.convType == 2) "成员" else "",
@@ -311,8 +364,8 @@ internal class ChatPage : Pager() {
                 }
                 attr {
                     flex(1f)
-                    paddingLeft(12f)
-                    paddingRight(12f)
+                    paddingLeft(centeredPadding(ctx.viewportWidth))
+                    paddingRight(centeredPadding(ctx.viewportWidth))
                     paddingTop(4f)
                     paddingBottom(20f)
                 }
@@ -394,6 +447,62 @@ internal class ChatPage : Pager() {
             }
 
             chatInputBar(ctx)
+
+            // 附件面板（图片 / 文件 / 语音 / 表情）
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showAttachSheet)
+                }
+                event { click { ctx.showAttachSheet = false } }
+                View {
+                    attr {
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text("发送内容")
+                            fontSize(14f)
+                            fontWeightMedium()
+                            color(McColor.textSub)
+                            marginBottom(12f)
+                        }
+                    }
+                    View {
+                        attr {
+                            flexDirectionRow()
+                            justifyContentSpaceBetween()
+                            marginBottom(12f)
+                        }
+                        attachOption("图片", "选择相册图片") {
+                            ctx.showAttachSheet = false
+                            ctx.sendImage()
+                        }
+                        attachOption("文件", "发送任意文件") {
+                            ctx.showAttachSheet = false
+                            ctx.sendFile()
+                        }
+                        attachOption("语音", "录制语音") {
+                            ctx.showAttachSheet = false
+                            ctx.toggleRecord()
+                        }
+                        attachOption("表情", "常用表情") {
+                            ctx.showAttachSheet = false
+                            ctx.showEmojiPanel = true
+                        }
+                    }
+                    actionMenuItem("取消") { ctx.showAttachSheet = false }
+                }
+            }
 
             // 长按消息操作层（遮罩 + 底部卡片）
             View {
@@ -1850,8 +1959,7 @@ internal class ChatPage : Pager() {
     }
 
     /**
-     * 发送图片消息：上传占位字节 → mock 返回示例图 URL → WS 发 image 帧。
-     * 占位字节仅用于打通"上传 → 传输 → 渲染"链路，真实相册选图后续接原生桥。
+     * 发送图片消息：原生相册选图 → 宿主压缩上传 /api/upload?kind=image → WS 发 image 帧。
      */
     internal fun sendImage() {
         if (convId <= 0) return
@@ -1879,6 +1987,40 @@ internal class ChatPage : Pager() {
         )
         messages.diffUpdate(messages.toList() + optimistic)
         if (!ChatRuntime.sendChat(convId, url, clientMsgId, msgType = "image")) {
+            failedIds.add(clientMsgId)
+        }
+        scrollToBottom()
+    }
+
+    /** 选择并发送文件：content = url + (?|&) + name=编码文件名（与 Web 端一致） */
+    internal fun sendFile() {
+        if (convId <= 0) return
+        acquireModule<FilePickerModule>(FilePickerModule.MODULE_NAME).pickFile { url, name, size ->
+            if (url == null) {
+                runOnKuikly { error = "未选择文件" }
+                return@pickFile
+            }
+            runOnKuikly { sendFileUrl(url, name, size) }
+        }
+    }
+
+    private fun sendFileUrl(url: String, name: String, size: Long) {
+        val fileName = name.ifBlank { "文件" }
+        McLog.i("MC", "file picked: $fileName ($size B)")
+        val sep = if (url.contains('?')) "&" else "?"
+        val content = "$url$sep" + "name=" + encodeFileParam(fileName)
+        val clientMsgId = newClientMsgId()
+        val optimistic = MessageDto(
+            id = 0,
+            conversationId = convId,
+            senderId = myId,
+            clientMsgId = clientMsgId,
+            msgType = "file",
+            content = content,
+            createdAt = "",
+        )
+        messages.diffUpdate(messages.toList() + optimistic)
+        if (!ChatRuntime.sendChat(convId, content, clientMsgId, msgType = "file")) {
             failedIds.add(clientMsgId)
         }
         scrollToBottom()
@@ -2049,7 +2191,7 @@ internal class ChatPage : Pager() {
             "image" -> media.openViewer(msg.content, "image")
             "audio" -> media.playAudio(msg.content)
             "video" -> media.openViewer(msg.content, "video")
-            "file" -> media.openMedia(msg.content, "file")
+            "file" -> media.openMedia(parseFileContent(msg.content).url, "file")
         }
     }
 
@@ -2709,9 +2851,11 @@ private fun ViewContainer<*, *>.chatMessageRow(
                 } else if (msg.msgType == "chatcard") {
                     // 合并转发聊天记录卡片
                     chatCardView(msg, mine)
+                } else if (msg.msgType == "file") {
+                    fileBubble(msg, mine, onMedia)
                 } else {
-                    // video/audio/file：点击播放/打开；表情/卡片仍占位
-                    val clickable = msg.msgType == "video" || msg.msgType == "audio" || msg.msgType == "file"
+                    // video/audio：点击播放/打开；表情仍占位
+                    val clickable = msg.msgType == "video" || msg.msgType == "audio"
                     View {
                         attr {
                             flexDirectionRow()
@@ -2809,6 +2953,12 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
             backgroundColor(McColor.card)
             flexDirectionColumn()
             boxShadow(McColor.shadowTopBar)
+            // 桌面端输入区居中限宽
+            if (isWide(page.viewportWidth)) {
+                val inset = maxOf(0f, (page.viewportWidth - 760f) / 2f)
+                paddingLeft(inset)
+                paddingRight(inset)
+            }
         }
         // 引用 / 编辑提示条
         View {
@@ -2885,28 +3035,7 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
                     }
                 }
             }
-            // 图片按钮
-            View {
-                attr {
-                    width(40f)
-                    height(40f)
-                    borderRadius(20f)
-                    backgroundColor(McColor.textField)
-                    allCenter()
-                    marginRight(8f)
-                }
-                Text {
-                    attr {
-                        text("图片")
-                        fontSize(12f)
-                        color(McColor.text)
-                    }
-                }
-                event {
-                    click { page.sendImage() }
-                }
-            }
-            // 语音按钮
+            // 附件按钮（展开图片 / 文件 / 语音 / 表情面板）
             View {
                 attr {
                     width(40f)
@@ -2918,33 +3047,14 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
                 }
                 Text {
                     attr {
-                        text(if (page.recording) "停止" else "语音")
-                        fontSize(12f)
-                        color(if (page.recording) Color.WHITE else McColor.text)
+                        text(if (page.recording) "停" else "＋")
+                        fontSize(if (page.recording) 14f else 22f)
+                        fontWeightMedium()
+                        color(if (page.recording) Color.WHITE else McColor.primary)
                     }
                 }
                 event {
-                    click { page.toggleRecord() }
-                }
-            }
-            // 表情按钮
-            View {
-                attr {
-                    width(40f)
-                    height(40f)
-                    borderRadius(20f)
-                    backgroundColor(McColor.textField)
-                    allCenter()
-                    marginRight(8f)
-                }
-                Text {
-                    attr {
-                        text("😀")
-                        fontSize(18f)
-                    }
-                }
-                event {
-                    click { page.showEmojiPanel = true }
+                    click { page.showAttachSheet = true }
                 }
             }
             Input {
@@ -3071,6 +3181,92 @@ private fun ViewContainer<*, *>.actionMenuItem(text: String, danger: Boolean = f
         }
         event {
             click { onClick() }
+        }
+    }
+}
+
+/** 附件面板选项 */
+private fun ViewContainer<*, *>.attachOption(title: String, desc: String, onClick: () -> Unit) {
+    View {
+        attr {
+            flex(1f)
+            height(84f)
+            borderRadius(12f)
+            backgroundColor(McColor.textField)
+            allCenter()
+            flexDirectionColumn()
+            marginRight(8f)
+        }
+        Text {
+            attr {
+                text(title)
+                fontSize(15f)
+                fontWeightMedium()
+                color(McColor.text)
+            }
+        }
+        Text {
+            attr {
+                text(desc)
+                fontSize(10f)
+                color(McColor.textHint)
+                marginTop(4f)
+            }
+        }
+        event { click { onClick() } }
+    }
+}
+
+/** 文件消息气泡：文件标签 + 文件名，点击下载 / 打开 */
+private fun ViewContainer<*, *>.fileBubble(msg: MessageDto, mine: Boolean, onOpen: () -> Unit) {
+    val file = parseFileContent(msg.content)
+    View {
+        attr {
+            flexDirectionRow()
+            alignItemsCenter()
+        }
+        event { click { onOpen() } }
+        View {
+            attr {
+                width(40f)
+                height(40f)
+                borderRadius(10f)
+                backgroundColor(if (mine) Color(0x33FFFFFF) else McColor.primarySoft)
+                allCenter()
+            }
+            Text {
+                attr {
+                    text("文")
+                    fontSize(15f)
+                    fontWeightBold()
+                    color(if (mine) Color.WHITE else McColor.primary)
+                }
+            }
+        }
+        View {
+            attr {
+                flexDirectionColumn()
+                marginLeft(10f)
+                maxWidth(170f)
+            }
+            Text {
+                attr {
+                    text(file.name)
+                    fontSize(14f)
+                    fontWeightMedium()
+                    color(if (mine) Color.WHITE else McColor.text)
+                    lines(2)
+                    textOverFlowTail()
+                }
+            }
+            Text {
+                attr {
+                    text("点击打开")
+                    fontSize(11f)
+                    color(if (mine) Color(0xCCFFFFFF) else McColor.textHint)
+                    marginTop(2f)
+                }
+            }
         }
     }
 }
