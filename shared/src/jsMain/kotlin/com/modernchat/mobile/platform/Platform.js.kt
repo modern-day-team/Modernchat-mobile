@@ -19,3 +19,5 @@ actual fun formatTimestamp(iso: String?): String {
 }
 
 actual fun defaultBaseUrl(): String = "http://127.0.0.1:8080"
+
+actual fun cameraScanSupported(): Boolean = false

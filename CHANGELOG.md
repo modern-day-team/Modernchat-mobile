@@ -7,7 +7,7 @@
 ### 新增
 - 登录期两步验证（2FA）：密码登录返回 `{twofa:true,ticket,method}` 时进入第二因子表单（TOTP/邮箱验证码/恢复码），支持邮箱发码冷却、在途保护与票据失效回退。
 - 端到端加密（E2EE）：接入主仓库默认开启 + 服务端托管会话密钥（`GET /api/e2ee/conversations/:id/key`）；Android 用 `javax.crypto`、H5 用 WebCrypto 以 AES-256-GCM 加解密 `enc1.` 信封；密文异步解密并占位、加密失败不降级明文、加密媒体上报 `protected-urls`、`e2ee_state` 同步；SQLite 缓存只落密文原文。
-- 扫码确认端（桌面登录）：「我的 → 扫码确认电脑端登录」粘贴二维码链接/票据后调用 `POST /api/auth/qr/confirm`（不轮询 `qr/status`）。
+- 扫码确认端（桌面登录）：「我的 → 扫码确认电脑端登录」调用 `POST /api/auth/qr/confirm`（不轮询 `qr/status`）；Android 支持原生相机扫描（CameraX 1.3.4 + MLKit 17.3.0 `ScanActivity`，CAMERA 权限按需申请），H5/不支持扫描时仍可粘贴二维码链接或票据。
 - 版本协商：登录页/首页调用 `GET /api/client/version`，`upgradeRequired=true` 顶部提示条（不阻断）；客户端标识常量收敛到 `AppConfig`。
 - 跨端契约自检：`test/fixtures/contracts/ws_frames.json` + 指纹（2026-12-15 版，`726df610…`）、`ContractFramesTest`、`E2eeCryptoAndroidTest`（主仓库固定向量）、`E2eeAndLoginCompatTest`；CI 增加 `:shared:testDebugUnitTest` 与 `sha256sum -c`，并复用 runner 预装 Android SDK。
 - 工程治理：合入 CI/门禁/Issue/PR 模板/CHANGELOG/`check-version.sh` 等治理文件；CodeQL 暂只分析 `actions`（KMP/Kotlin 2.0 提取暂不可用）。

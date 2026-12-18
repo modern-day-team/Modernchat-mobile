@@ -10,7 +10,7 @@ ModernChat 聊天客户端，基于 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | --- | --- |
 | 注册 / 登录 / 退出 | `POST /api/auth/register` 注册并自动登录；`POST /api/auth/login` 登录，Bearer JWT；**开启 2FA 的账号进入第二因子表单**（TOTP / 邮箱验证码 / 恢复码，`POST /api/auth/2fa/verify`，邮箱发码冷却与票据失效回退）；token + 用户信息持久化，重启免登录；401 / `kicked` / 鉴权类 error 自动回登录页 |
 | 端到端加密（E2EE） | 主仓库默认开启并由服务端托管会话密钥：`GET /api/e2ee/conversations/:id/key` 取 `key`，Android（javax.crypto）/ H5（WebCrypto）AES-256-GCM 加解密 `enc1.` 信封；密文异步解密、失败占位、加密失败不发明文、加密媒体上报 `protected-urls`、`e2ee_state` 同步；SQLite 缓存只存密文原文 |
-| 扫码确认端（手机） | 已登录用户在「我的 → 扫码确认电脑端登录」打开 `QrLoginPage`：粘贴桌面端二维码链接/票据 → `POST /api/auth/qr/confirm`（只确认不轮询 `qr/status`） |
+| 扫码确认端（手机） | 已登录用户在「我的 → 扫码确认电脑端登录」打开 `QrLoginPage`：Android 支持 **相机扫描二维码**（CameraX + MLKit 原生扫码页）或粘贴桌面端二维码链接/票据，H5 采用粘贴输入；识别后调用 `POST /api/auth/qr/confirm`（只确认不轮询 `qr/status`） |
 | 版本协商 | 登录页/首页调用 `GET /api/client/version?platform=mobile&clientType=kuikly-android&appVersion=`，`upgradeRequired=true` 显示顶部提示条（不阻断使用） |
 | 跨端契约自检 | `test/fixtures/contracts/ws_frames.json` + 指纹（2026-12-15，`726df610…`）、`ContractFramesTest`、`E2eeCryptoAndroidTest`（主仓库 WebCrypto 向量）、`E2eeAndLoginCompatTest`；CI 跑 `:shared:testDebugUnitTest` 与 `sha256sum -c` |
 | 主导航 | 三栏：**消息 / 联系人 / 我的**；窄屏为底部导航，宽屏（≥720px）自动切换为左侧竖向导航；带未读与待办角标 |
@@ -30,7 +30,7 @@ ModernChat 聊天客户端，基于 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 响应式布局 | 宽度断点：登录 / 注册宽屏左右分栏、窄屏单列；消息 / 联系人 / 我的列表桌面端居中限宽；聊天页消息列与输入区限宽；窗口缩放实时重排 |
 | 深色模式 | 「我的」页开关，`McColor` 双色板 + Prefs 持久化，全站页面跟随 |
 
-未做（后续迭代）：语音/视频通话（WebRTC 信令中继）、Agent 助手 UI（仅消费消息帧）、相机扫描二维码（当前为粘贴链接/票据）、群文件完整管理、iOS / 鸿蒙宿主。
+未做（后续迭代）：语音/视频通话（WebRTC 信令中继）、Agent 助手 UI（仅消费消息帧）、群文件完整管理、iOS / 鸿蒙宿主。
 
 ## 技术栈与版本
 
@@ -44,6 +44,7 @@ ModernChat 聊天客户端，基于 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | JDK | 17 | 必须 17，21 与当前 AGP/KGP 组合不兼容 |
 | Ktor | 3.0.3 | REST + WebSocket（Android 用 OkHttp 引擎，H5 用 JS 引擎） |
 | Media3 / ExoPlayer | 1.4.1 | 应用内视频流式播放（media3-exoplayer + media3-ui） |
+| CameraX / MLKit | 1.3.4 / barcode-scanning 17.3.0 | Android 相机扫码确认桌面登录（ScanActivity） |
 | Node.js | 18+ | 仅 H5 构建与本地联调需要（Gradle 配置为使用本机 Node，不自动下载） |
 | compileSdk / minSdk | 34 / 24 | |
 

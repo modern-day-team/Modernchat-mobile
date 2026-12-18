@@ -1,6 +1,8 @@
 package com.modernchat.mobile.pages
 
 import com.modernchat.mobile.data.net.ApiException
+import com.modernchat.mobile.platform.ScanModule
+import com.modernchat.mobile.platform.cameraScanSupported
 import com.modernchat.mobile.runtime.ChatRuntime
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.mcPrimaryButton
@@ -66,6 +68,16 @@ internal class QrLoginPage : Pager() {
                         marginBottom(16f)
                     }
                 }
+                if (cameraScanSupported()) {
+                    View {
+                        attr { marginBottom(12f) }
+                        mcPrimaryButton(
+                            text = "相机扫描二维码",
+                            enabled = !ctx.busy && !ctx.done,
+                            onClick = { ctx.scanQr() },
+                        )
+                    }
+                }
                 Input {
                     attr {
                         height(46f)
@@ -121,6 +133,36 @@ internal class QrLoginPage : Pager() {
                 }
             }
         }
+    }
+
+    override fun createExternalModules(): Map<String, com.tencent.kuikly.core.module.Module> {
+        registerModule(
+            ScanModule.MODULE_NAME,
+            object : com.tencent.kuikly.core.pager.IModuleCreator {
+                override fun createModule(): com.tencent.kuikly.core.module.Module = ScanModule()
+            },
+        )
+        return super.createExternalModules() ?: mutableMapOf()
+    }
+
+    /** 调用原生相机扫码页识别二维码，自动填入令牌输入框（用户仍需点「确认登录」）。 */
+    internal fun scanQr() {
+        if (!cameraScanSupported() || busy || done) return
+        error = ""
+        notice = ""
+        runCatching {
+            acquireModule<ScanModule>(ScanModule.MODULE_NAME).scanQr { raw ->
+                runOnKuikly {
+                    if (raw.isNullOrBlank()) {
+                        error = "未扫描到二维码或已取消"
+                    } else {
+                        tokenInput = raw
+                        error = ""
+                        notice = "已识别二维码，请点击「确认登录」"
+                    }
+                }
+            }
+        }.onFailure { error = "当前端不支持相机扫描，请粘贴二维码链接" }
     }
 
     internal fun doConfirm() {

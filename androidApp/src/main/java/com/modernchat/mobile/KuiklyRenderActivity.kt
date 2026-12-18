@@ -17,6 +17,7 @@ import com.modernchat.mobile.adapter.FilePickerModule
 import com.modernchat.mobile.adapter.ImagePickerModule
 import com.modernchat.mobile.adapter.MediaModule
 import com.modernchat.mobile.adapter.NotificationModule
+import com.modernchat.mobile.adapter.ScanModule
 import com.modernchat.mobile.adapter.KRImageAdapter
 import com.modernchat.mobile.adapter.KRLogAdapter
 import com.modernchat.mobile.adapter.KRRouterAdapter
@@ -83,6 +84,7 @@ class KuiklyRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorD
         when (requestCode) {
             ImagePickerModule.REQUEST_CODE -> ImagePickerModule.handleResult(this, resultCode, data)
             FilePickerModule.REQUEST_CODE -> FilePickerModule.handleResult(this, resultCode, data)
+            ScanModule.REQUEST_CODE -> ScanModule.handleResult(resultCode, data)
         }
     }
 
@@ -99,6 +101,7 @@ class KuiklyRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorD
         kuiklyRenderExport.moduleExport("FilePickerModule") { FilePickerModule() }
         kuiklyRenderExport.moduleExport("NotificationModule") { NotificationModule() }
         kuiklyRenderExport.moduleExport("MediaModule") { MediaModule() }
+        kuiklyRenderExport.moduleExport("ScanModule") { ScanModule() }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

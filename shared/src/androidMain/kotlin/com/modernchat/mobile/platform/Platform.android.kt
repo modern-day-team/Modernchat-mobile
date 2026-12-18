@@ -27,3 +27,5 @@ actual fun formatTimestamp(iso: String?): String {
 }
 
 actual fun defaultBaseUrl(): String = AppConfig.DEFAULT_BASE_URL
+
+actual fun cameraScanSupported(): Boolean = true
