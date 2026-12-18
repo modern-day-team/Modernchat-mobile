@@ -4,6 +4,7 @@ import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.FriendItemDto
 import com.modernchat.mobile.data.model.FriendRequestDto
+import com.modernchat.mobile.data.model.InviteInfoDto
 import com.modernchat.mobile.data.model.UserDto
 import com.modernchat.mobile.data.net.ApiClient
 import com.modernchat.mobile.data.net.ApiException
@@ -65,6 +66,20 @@ internal class HomePage : Pager() {
     internal var actionTarget by observable<ConversationDto?>(null)
     internal var showArchived by observable(false)
     internal var error by observable("")
+    /** 深色模式开关（meTab 直接可达，与 ProfilePage 共用 Prefs） */
+    internal var darkMode by observable(false)
+    /** 微信 Tab 右上角「+」菜单（发起单聊 / 创建群聊） */
+    internal var plusMenu by observable(false)
+    /** 发起单聊弹层：搜索用户 → startSingle → openChat */
+    internal var showSingleSheet by observable(false)
+    internal var singleKeyword by observable("")
+    internal val singleResults by observableList<UserDto>()
+    internal var singleSearching by observable(false)
+    /** 加入群聊弹层：邀请 token → inviteInfo → inviteJoin → openChat */
+    internal var showInviteSheet by observable(false)
+    internal var inviteToken by observable("")
+    internal var inviteInfoText by observable("")
+    internal var inviteBusy by observable(false)
 
     internal fun rebuildDisplayed() {
         groupConvs.diffUpdate(conversations.filter { it.type == 2 && !it.archived })
@@ -119,6 +134,9 @@ internal class HomePage : Pager() {
 
     override fun created() {
         super.created()
+        darkMode = Prefs.get(AppConfig.PREF_DARK_MODE) == "1"
+        // 深色模式跟随（Theme.applyDark 重建色板）
+        McColor.applyDark(Prefs.get(AppConfig.PREF_DARK_MODE) == "1")
         ChatRuntime.addSessionExpiredListener(sessionExpiredListener)
         me = ChatRuntime.me
         restoreSession()
@@ -176,6 +194,8 @@ internal class HomePage : Pager() {
                     }
                     mcTopBar(
                         title = if (ctx.totalUnread() > 0) "微信 (${ctx.totalUnread()})" else "微信",
+                        rightText = "+",
+                        onRight = { ctx.showPlusMenu() },
                     )
 
             // 错误提示条（空时高度归零，避免占位留下空白）
@@ -347,6 +367,118 @@ internal class HomePage : Pager() {
                     convMenuItem({ "取消" }) { ctx.actionTarget = null }
                 }
             }
+
+            // 右上角「+」菜单（绝对定位叠放，visibility 切换不占布局）
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.plusMenu)
+                }
+                event {
+                    click { ctx.plusMenu = false }
+                }
+                View {
+                    attr {
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    sheetItem("发起单聊") {
+                        ctx.plusMenu = false
+                        ctx.showSingleSheet = true
+                    }
+                    sheetItem("创建群聊") { ctx.openGroupCreate() }
+                    sheetItem("取消") { ctx.plusMenu = false }
+                }
+            }
+
+            // 发起单聊弹层：搜索用户 → startSingle → openChat
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showSingleSheet)
+                }
+                event {
+                    click { ctx.showSingleSheet = false }
+                }
+                View {
+                    attr {
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                        height(560f)
+                    }
+                    Text {
+                        attr {
+                            text("发起单聊")
+                            fontSize(15f)
+                            fontWeightMedium()
+                            color(McColor.textSub)
+                            marginBottom(12f)
+                        }
+                    }
+                    Input {
+                        attr {
+                            height(44f)
+                            fontSize(15f)
+                            color(McColor.text)
+                            placeholderColor(McColor.textHint)
+                            backgroundColor(McColor.textField)
+                            borderRadius(10f)
+                            marginBottom(8f)
+                            placeholder("按用户名或昵称搜索…")
+                        }
+                        event {
+                            textDidChange { input ->
+                                ctx.singleKeyword = input.text
+                                ctx.searchSingle()
+                            }
+                        }
+                    }
+                    Text {
+                        attr {
+                            text(if (ctx.singleSearching) "搜索中…" else " ")
+                            fontSize(12f)
+                            color(McColor.textSub)
+                            marginBottom(4f)
+                        }
+                    }
+                    List {
+                        attr { flex(1f) }
+                        View {
+                            attr {
+                                height(if (ctx.singleResults.isEmpty() && !ctx.singleSearching) 60f else 0f)
+                                visibility(ctx.singleResults.isEmpty() && !ctx.singleSearching)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("输入关键词搜索用户")
+                                    fontSize(12f)
+                                    color(McColor.textHint)
+                                }
+                            }
+                        }
+                        vfor({ ctx.singleResults }) { user ->
+                            singleChatRow(user) { ctx.startSingleChat(user) }
+                        }
+                    }
+                }
+            }
                 }
 
                 contactsTab(ctx)
@@ -369,6 +501,15 @@ internal class HomePage : Pager() {
     internal fun showToast(message: String) {
         toast = message
         setTimeout(pagerId, 3000) { if (toast == message) toast = "" }
+    }
+
+    /** 深色模式开关：写 Prefs + 重放令牌（与 ProfilePage 共用同一开关） */
+    internal fun toggleDark() {
+        val next = !darkMode
+        darkMode = next
+        Prefs.set(AppConfig.PREF_DARK_MODE, if (next) "1" else "0")
+        McColor.applyDark(next)
+        showToast(if (next) "已切换到深色模式" else "已切换到浅色模式")
     }
 
     private fun refreshMe() {
@@ -491,6 +632,8 @@ internal class HomePage : Pager() {
         data.put("convType", conv.type)
         data.put("memberCount", conv.memberCount)
         data.put("announcement", conv.announcement)
+        // 未读分割线：服务端已读位置（第一条未读消息前画分割条）
+        data.put("lastReadId", conv.lastReadMessageId.toInt())
         if (conv.peer != null) data.put("peerName", conv.peer.nickname)
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Chat", data)
     }
@@ -579,8 +722,274 @@ internal class HomePage : Pager() {
     internal fun openFriends() {        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Friends", JSONObject())
     }
 
+    internal fun openGroupCreate() {
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("GroupCreate", JSONObject())
+    }
+
+    internal fun showPlusMenu() {
+        plusMenu = true
+    }
+
+    /** 发起单聊弹层：searchUsers 搜索用户 */
+    internal fun searchSingle() {
+        val kw = singleKeyword.trim()
+        if (kw.isEmpty()) {
+            singleSearching = false
+            runOnKuikly { singleResults.clear() }
+            return
+        }
+        singleSearching = true
+        ChatRuntime.io {
+            runCatching { ChatRuntime.searchUsers(kw) }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        singleSearching = false
+                        singleResults.diffUpdate(list)
+                    }
+                }
+                .onFailure { e ->
+                    runOnKuikly {
+                        singleSearching = false
+                        showError((e as? ApiException)?.message ?: "搜索失败")
+                    }
+                }
+        }
+    }
+
+    /** 发起单聊：startSingle(toUserId) 成功后 openChat 跳聊天页 */
+    internal fun startSingleChat(user: UserDto) {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.startSingle(user.id) }
+                .onSuccess { conv ->
+                    runOnKuikly {
+                        showSingleSheet = false
+                        openChat(conv)
+                    }
+                }
+                .onFailure { e ->
+                    runOnKuikly { showError((e as? ApiException)?.message ?: "发起单聊失败") }
+                }
+        }
+    }
+
+    /** 加入群聊：inviteInfo(token) 显示群名 → inviteJoin(token) 成功后 openChat 跳群 */
+    internal fun joinInvite() {
+        val token = inviteToken.trim()
+        if (token.isEmpty()) {
+            inviteInfoText = "请输入邀请链接或 token"
+            return
+        }
+        if (inviteBusy) return
+        inviteBusy = true
+        ChatRuntime.io {
+            runCatching { ChatRuntime.inviteInfo(token) }
+                .onSuccess { info ->
+                    runOnKuikly {
+                        inviteInfoText = "群聊「${info.name.ifBlank { "未命名群" }}」· 当前成员 ${info.memberCount} 人"
+                    }
+                    runCatching { ChatRuntime.inviteJoin(token) }
+                        .onSuccess {
+                            runOnKuikly {
+                                inviteBusy = false
+                                showInviteSheet = false
+                                openInviteChat(info)
+                            }
+                        }
+                        .onFailure { e ->
+                            runOnKuikly {
+                                inviteBusy = false
+                                inviteInfoText = "加入失败：${(e as? ApiException)?.message ?: e.message}"
+                            }
+                        }
+                }
+                .onFailure { e ->
+                    runOnKuikly {
+                        inviteBusy = false
+                        inviteInfoText = "邀请链接无效：${(e as? ApiException)?.message ?: e.message}"
+                    }
+                }
+        }
+    }
+
+    /** 邀请入群后打开群聊天页（pageData 与 openChat 一致，convType=2 群聊） */
+    private fun openInviteChat(info: InviteInfoDto) {
+        val data = JSONObject()
+        data.put("convId", info.convId.toInt())
+        data.put("title", info.name.ifBlank { "群聊" })
+        data.put("convType", 2)
+        data.put("memberCount", info.memberCount)
+        acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Chat", data)
+    }
+
+    internal fun openInviteSheet() {
+        showInviteSheet = true
+        inviteInfoText = ""
+    }
+
     private fun openLogin() {
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).openPage("Login", JSONObject())
+    }
+}
+
+private fun ViewContainer<*, *>.sheetItem(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    View {
+        attr {
+            height(48f)
+            borderRadius(10f)
+            backgroundColor(McColor.textField)
+            allCenter()
+            marginBottom(8f)
+        }
+        Text {
+            attr {
+                text(text)
+                fontSize(15f)
+                color(if (danger) McColor.danger else McColor.text)
+            }
+        }
+        event {
+            click { onClick() }
+        }
+    }
+}
+
+/** 发起单聊弹层用户行：头像 + 昵称 + 「发起聊天」按钮 */
+private fun ViewContainer<*, *>.singleChatRow(user: UserDto, onClick: () -> Unit) {
+    View {
+        attr {
+            height(60f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(12f)
+            padding(12f)
+            marginBottom(6f)
+        }
+        mcAvatar(colorFromHex(user.avatarColor), user.nickname, 40f)
+        View {
+            attr {
+                flex(1f)
+                flexDirectionColumn()
+                marginLeft(12f)
+            }
+            Text {
+                attr {
+                    text(user.nickname)
+                    fontSize(15f)
+                    color(McColor.text)
+                }
+            }
+            Text {
+                attr {
+                    text("@${user.username}")
+                    fontSize(11f)
+                    color(McColor.textSub)
+                    marginTop(3f)
+                }
+            }
+        }
+        View {
+            attr {
+                width(76f)
+                height(34f)
+                borderRadius(8f)
+                backgroundColor(McColor.primary)
+                allCenter()
+            }
+            Text {
+                attr {
+                    text("发起聊天")
+                    fontSize(13f)
+                    fontWeightMedium()
+                    color(Color.WHITE)
+                }
+            }
+            event {
+                click { onClick() }
+            }
+        }
+    }
+}
+
+/** 加入群聊弹层：输入邀请 token → inviteInfo 显示群名 → inviteJoin 成功后 openChat */
+private fun ViewContainer<*, *>.inviteJoinSheet(page: HomePage) {
+    View {
+        attr {
+            positionType(FlexPositionType.ABSOLUTE)
+            left(0f)
+            right(0f)
+            top(0f)
+            bottom(0f)
+            backgroundColor(Color(0x66000000))
+            justifyContentFlexEnd()
+            visibility(page.showInviteSheet)
+        }
+        event {
+            click { page.showInviteSheet = false }
+        }
+        View {
+            attr {
+                backgroundColor(McColor.card)
+                borderRadius(20f, 20f, 0f, 0f)
+                padding(16f)
+                flexDirectionColumn()
+            }
+            Text {
+                attr {
+                    text("加入群聊")
+                    fontSize(15f)
+                    fontWeightMedium()
+                    color(McColor.textSub)
+                    marginBottom(12f)
+                }
+            }
+            Text {
+                attr {
+                    text(page.inviteInfoText.ifEmpty { "输入邀请链接或 token 加入群聊" })
+                    fontSize(12f)
+                    color(if (page.inviteInfoText.isEmpty()) McColor.textHint else McColor.textSub)
+                    marginBottom(8f)
+                    lines(2)
+                }
+            }
+            Input {
+                attr {
+                    height(44f)
+                    fontSize(15f)
+                    color(McColor.text)
+                    placeholderColor(McColor.textHint)
+                    backgroundColor(McColor.textField)
+                    borderRadius(10f)
+                    marginBottom(12f)
+                    placeholder("邀请链接 / token")
+                }
+                event {
+                    textDidChange { input ->
+                        page.inviteToken = input.text
+                        page.inviteInfoText = ""
+                    }
+                }
+            }
+            View {
+                attr {
+                    height(48f)
+                    borderRadius(10f)
+                    backgroundColor(if (page.inviteBusy) McColor.textField else McColor.primary)
+                    allCenter()
+                }
+                Text {
+                    attr {
+                        text(if (page.inviteBusy) "加入中…" else "加入群聊")
+                        fontSize(15f)
+                        fontWeightMedium()
+                        color(if (page.inviteBusy) McColor.textHint else Color.WHITE)
+                    }
+                }
+                event {
+                    click { page.joinInvite() }
+                }
+            }
+        }
     }
 }
 
@@ -850,6 +1259,9 @@ private fun ViewContainer<*, *>.discoverTab(page: HomePage) {
             }
             infoRow("朋友圈", "网页端提供") { page.showToast("朋友圈由 Web 端提供，移动端暂未开放") }
             infoRow("扫一扫", "暂未开放") { page.showToast("扫一扫将在后续版本提供") }
+            infoRow("加入群聊", "邀请链接") { page.openInviteSheet() }
+            // 加入群聊弹层（绝对定位叠放，visibility 切换）
+            inviteJoinSheet(page)
         }
     }
 }
@@ -950,6 +1362,7 @@ private fun ViewContainer<*, *>.meTab(page: HomePage) {
             infoRow("个人信息", "") { page.openProfile() }
             infoRow("登录设备", "") { page.openProfile() }
             infoRow("两步验证", "") { page.openProfile() }
+            darkModeRow(page)
             infoRow("关于 ModernChat", "1.0.0") { page.showToast("ModernChat Mobile · Kuikly 多端") }
             View {
                 attr {
@@ -973,8 +1386,8 @@ private fun ViewContainer<*, *>.meTab(page: HomePage) {
     }
 }
 
-/** 底部导航栏 */
-private fun ViewContainer<*, *>.bottomBar(page: HomePage) {
+    /** 底部导航栏 */
+    private fun ViewContainer<*, *>.bottomBar(page: HomePage) {
     View {
         attr {
             height(58f)
@@ -1079,6 +1492,53 @@ private fun ViewContainer<*, *>.contactsEntry(title: String, value: String, onCl
             }
         }
         event { click { onClick() } }
+    }
+}
+
+/** 深色模式开关行（meTab 直接可达；Kuikly 无 Switch，两个 View 模拟开关） */
+private fun ViewContainer<*, *>.darkModeRow(page: HomePage) {
+    View {
+        attr {
+            height(52f)
+            flexDirectionRow()
+            alignItemsCenter()
+            backgroundColor(McColor.card)
+            borderRadius(12f)
+            paddingLeft(16f)
+            paddingRight(16f)
+            marginBottom(8f)
+        }
+        Text {
+            attr {
+                text("深色模式")
+                fontSize(15f)
+                color(McColor.text)
+                flex(1f)
+            }
+        }
+        View {
+            attr {
+                width(48f)
+                height(28f)
+                borderRadius(14f)
+                backgroundColor(if (page.darkMode) McColor.primary else McColor.divider)
+                allCenter()
+            }
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(if (page.darkMode) 24f else 4f)
+                    top(3f)
+                    width(22f)
+                    height(22f)
+                    borderRadius(11f)
+                    backgroundColor(Color.WHITE)
+                }
+            }
+            event {
+                click { page.toggleDark() }
+            }
+        }
     }
 }
 

@@ -27,11 +27,25 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 图片消息 | 点击气泡调用原生模块打开大图（带 Bearer 下载后交给系统查看器） |
 | 未读管理 | 聊天页进入/收到新消息时同时上报 WS `read` 与 `PUT /:id/read-cursor`；会话长按「标记已读」一键清零 |
 | 转发 | 长按消息 → 转发 → 会话选择器（含归档会话）；`chat` 帧带 `forwarded:true`，保留原消息类型与内容，同会话转发本地即时回显 |
+| 合并转发（聊天记录） | 长按消息 → 多选模式勾选多条 → 合并转发 → 组装 `{v:1,title,items}` 快照 JSON 作 text 消息发送；气泡渲染「聊天记录」卡片（标题 + 条数 + 摘要列表） |
+| 表情面板 | 输入栏 😀 按钮展开表情面板：常用 emoji 网格点击插入输入框；可发送表情消息（sticker，原生相册选图 → 上传 → WS `msgType=sticker`） |
+| 消息草稿 | 输入内容按会话自动保存（Prefs），离开页面再进入自动恢复 |
+| 未读分割线 | 进入会话按服务端 `lastReadMessageId` 在消息流插入「以下为未读消息」分割条 |
+| 会话内搜索 | 聊天页顶栏「查找」入口 → 会话内消息搜索，结果点击定位到消息；首页另有全局消息搜索页 |
+| 收藏 | 长按消息 → 收藏（PUT /api/messages/:id/favorite）；「我」页「我的收藏」列表，点击跳回对应会话 |
+| 举报 | 长按消息 → 举报 → 理由输入（1-200 字，POST /api/messages/:id/report） |
+| 仅自己删除 / 清空记录 | 长按消息 → 仅自己删除（DELETE messages/:id，对方仍可见）；长按菜单 → 清空聊天记录（DELETE messages?upToId=） |
+| 群管理 | 成员弹层内按角色操作：设管理员 / 禁言（分钟）/ 转让群主 / 踢人；群信息处改群名、全员禁言开关（群主/管理员） |
+| 建群 / 邀请入群 | 通讯录页「群聊」入口 → 输入群名 + 好友多选建群（POST /api/conversations/group）；搜索结果可邀请入群；支持邀请链接 token 入群 |
+| 拉黑 / 删除好友 | 好友行长按：发起单聊 / 拉黑（POST /api/users/:id/block）/ 删除好友（DELETE /api/friends/:id） |
+| 深色模式 | 「我」页深色开关（McColor 双令牌色板 + Prefs 持久化，重启保持），全站页面跟随 |
+| 扫码登录（确认端） | 登录页「扫码登录」入口 → 粘贴电脑端二维码 token → 2.5s 轮询 qr/status → 已登录手机端确认桌面登录（POST /api/auth/qr/confirm） |
 | 账号 | 昵称修改、**头像上传**（原生相册选图 → 上传 → `PATCH /api/me`）、登录设备列表与撤销、**两步验证**（验证器 App TOTP 开启/校验 6 位码/展示一次性恢复码 / 邮箱验证码开启 / 密码再认证关闭） |
+| 退出其他设备 | 「我」页登录设备弹层「退出其他设备」→ POST /api/me/logout-others（token_version+1 全端踢线） |
 | 已读上报 | WS `read` 帧 + **`PUT /api/conversations/:id/read-cursor`**（文档规范端点，POST /read 已废弃） |
 | WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 停止重连并清登录态 |
 
-未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、二维码登录（扫码确认端）、合并转发（chatcard）、iOS / H5 / 鸿蒙宿主。
+未做（后续迭代）：语音/视频通话（WebRTC 信令中继）、Agent 助手、端到端加密（E2EE）、群文件完整管理、iOS / H5 / 鸿蒙宿主。
 
 ## 技术栈与版本
 

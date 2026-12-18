@@ -3,12 +3,17 @@ package com.modernchat.mobile.pages
 import com.modernchat.mobile.data.model.ConversationDto
 import com.modernchat.mobile.data.model.MessageDto
 import com.modernchat.mobile.data.model.WsMessageFrame
+import com.modernchat.mobile.data.model.ChatCardDto
+import com.modernchat.mobile.data.model.ChatCardItemDto
+import com.modernchat.mobile.data.model.SearchHitDto
 import com.modernchat.mobile.data.net.ApiClient
+import com.modernchat.mobile.config.AppConfig
 import com.modernchat.mobile.platform.formatTimestamp
 import com.modernchat.mobile.platform.newClientMsgId
 import com.modernchat.mobile.util.runOnKuikly
 import com.modernchat.mobile.runtime.ChatRuntime
 import com.modernchat.mobile.storage.ChatCache
+import com.modernchat.mobile.storage.Prefs
 import com.modernchat.mobile.ui.McColor
 import com.modernchat.mobile.ui.colorFromHex
 import com.modernchat.mobile.ui.mcAvatar
@@ -39,6 +44,14 @@ import com.tencent.kuikly.core.views.View
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+/** 表情面板常用 emoji 网格 */
+private val EMOJIS = listOf(
+    "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎",
+    "🤔", "😴", "😭", "😡", "👍", "👏", "🙏", "💪",
+    "🎉", "❤️", "💔", "🌹", "🔥", "✨", "⭐", "🐶",
+    "🐱", "🍔", "☕", "🍺", "🎮", "💰",
+)
 
 /**
  * 聊天页：REST 拉历史 + WS 收发（文本 MVP）。
@@ -81,6 +94,38 @@ internal class ChatPage : Pager() {
     internal val messages by observableList<MessageDto>()
     internal val failedIds by observableList<String>()
     internal val members by observableList<com.modernchat.mobile.data.model.ConversationMemberDto>()
+    internal val favoriteIds by observableList<Long>()
+    internal val selectedIds by observableList<Long>()
+
+    // 未读分割线
+    internal var lastReadId by observable(0L)
+    internal var firstUnreadId by observable(0L)
+
+    // 群管理
+    internal var convOwnerId by observable(0L)
+    internal var muteAll by observable(false)
+
+    // 表情面板 / 会话内搜索 / 多选
+    internal var showEmojiPanel by observable(false)
+    internal var showSearchPanel by observable(false)
+    internal var searchKw by observable("")
+    internal var searching by observable(false)
+    internal val searchResults by observableList<SearchHitDto>()
+    internal var multiSelect by observable(false)
+
+    // 成员操作 / 输入弹层
+    internal var memberActionTarget by observable<com.modernchat.mobile.data.model.ConversationMemberDto?>(null)
+    internal var showRenameInput by observable(false)
+    internal var renameValue by observable("")
+    internal var showMuteInput by observable(false)
+    internal var muteMinutes by observable("")
+    internal var muteTargetUserId by observable(0L)
+    internal var showReportInput by observable(false)
+    internal var reportReason by observable("")
+    internal var reportTargetId by observable(0L)
+    internal var showConfirm by observable(false)
+    internal var confirmText by observable("")
+    internal var confirmAction by observable<(() -> Unit)?>(null)
 
     private var lastTypingAt = 0L
 
@@ -96,6 +141,8 @@ internal class ChatPage : Pager() {
                 "message_update" -> onUpdateFrame(frame)
                 "reaction" -> onReactionFrame(frame)
                 "typing" -> onTypingFrame(frame)
+                "user_change" -> onUserChangeFrame(frame)
+                "message_admin_deleted" -> onAdminDeletedFrame(frame)
                 else -> Unit
             }
         }
@@ -103,13 +150,29 @@ internal class ChatPage : Pager() {
 
     override fun created() {
         super.created()
+        // 深色模式跟随（Theme.applyDark 重建色板）
+        McColor.applyDark(Prefs.get(AppConfig.PREF_DARK_MODE) == "1")
         convId = pageData.params.optInt("convId", 0).toLong()
         title = pageData.params.optString("title", "会话")
         convType = pageData.params.optInt("convType", 1)
         memberCount = pageData.params.optInt("memberCount", 0)
         announcement = pageData.params.optString("announcement", "")
+        lastReadId = pageData.params.optInt("lastReadId", 0).toLong()
         myId = ChatRuntime.me?.id ?: 0L
         ChatRuntime.addFrameListener(frameListener)
+        // 拉会话详情（群主 / 全员禁言状态）
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadConversations() }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        list.firstOrNull { it.id == convId }?.let {
+                            convOwnerId = it.ownerId ?: 0L
+                            muteAll = it.muteAll
+                        }
+                    }
+                }
+                .onFailure { e -> McLog.e("MC", "load conversation detail failed: ${e.message}") }
+        }
     }
 
     override fun createExternalModules(): Map<String, com.tencent.kuikly.core.module.Module> {
@@ -132,14 +195,22 @@ internal class ChatPage : Pager() {
 
     override fun viewDidLoad() {
         super.viewDidLoad()
+        // 恢复草稿（body 已构建，inputRef 可用，同步到 Input 视图）
+        val draft = Prefs.get("mc_draft_${convId}")
+        if (draft.isNotEmpty()) {
+            input = draft
+            inputRef?.view?.setText(draft)
+        }
         loadCachedMessages()
         loadLatest()
+        loadFavorites()
     }
 
     override fun pageWillDestroy() {
         super.pageWillDestroy()
         ChatRuntime.removeFrameListener(frameListener)
         persistMessages()
+        saveDraft()
     }
 
     override fun body(): ViewBuilder {
@@ -161,6 +232,8 @@ internal class ChatPage : Pager() {
                 onBack = { ctx.close() },
                 rightText = if (ctx.convType == 2) "成员" else "",
                 onRight = memberAction,
+                rightText2 = "查找",
+                onRight2 = { ctx.openSearchPanel() },
             )
 
             // 群公告条（点击展开/收起；无公告时高度归零）
@@ -268,7 +341,14 @@ internal class ChatPage : Pager() {
                         msg = msg,
                         mine = msg.senderId == ctx.myId || msg.isPending(),
                         failed = { ctx.failedIds.contains(msg.clientMsgId) },
-                        onLongPress = { ctx.actionTarget = msg },
+                        favorited = { ctx.favoriteIds.contains(msg.id) },
+                        showUnreadDivider = msg.id == ctx.firstUnreadId && msg.id > 0,
+                        multiSelect = ctx.multiSelect,
+                        selected = { ctx.selectedIds.contains(msg.id) },
+                        onLongPress = {
+                            if (ctx.multiSelect) ctx.toggleSelect(msg.id) else ctx.actionTarget = msg
+                        },
+                        onToggleSelect = { ctx.toggleSelect(msg.id) },
                         onMedia = { ctx.handleMediaTap(msg) },
                         onRetry = { ctx.retrySend(msg) },
                     )
@@ -362,6 +442,8 @@ internal class ChatPage : Pager() {
                         }
                     }
                     // 操作按钮
+                    actionMenuItem("收藏") { ctx.toggleFavorite() }
+                    actionMenuItem("多选") { ctx.enterMultiSelect() }
                     actionMenuItem("回复") { ctx.replyTarget = ctx.actionTarget; ctx.actionTarget = null }
                     actionMenuItem("转发") { ctx.openForwardPicker() }
                     actionMenuItem("编辑") {
@@ -380,6 +462,9 @@ internal class ChatPage : Pager() {
                         }
                         ctx.actionTarget = null
                     }
+                    actionMenuItem("举报") { ctx.openReportInput() }
+                    actionMenuItem("仅自己删除", danger = true) { ctx.deleteForMe() }
+                    actionMenuItem("清空聊天记录", danger = true) { ctx.confirmClearHistory() }
                     actionMenuItem("取消", danger = false) { ctx.actionTarget = null }
                 }
             }
@@ -535,7 +620,7 @@ internal class ChatPage : Pager() {
                     List {
                         attr { flex(1f) }
                         vfor({ ctx.members }) { m ->
-                            memberRow(m)
+                            memberRow(m, onLongPress = { ctx.memberActionTarget = m })
                         }
                     }
                 }
@@ -598,6 +683,905 @@ internal class ChatPage : Pager() {
                     }
                 }
             }
+
+            // 表情面板（底部弹层）
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    visibility(ctx.showEmojiPanel)
+                }
+                event {
+                    click { ctx.showEmojiPanel = false }
+                }
+                View {
+                    attr {
+                        positionType(FlexPositionType.ABSOLUTE)
+                        left(0f)
+                        right(0f)
+                        bottom(0f)
+                        height(380f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    View {
+                        attr {
+                            flexDirectionRow()
+                            alignItemsCenter()
+                            marginBottom(12f)
+                        }
+                        Text {
+                            attr {
+                                text("表情")
+                                fontSize(16f)
+                                fontWeightBold()
+                                color(McColor.text)
+                                flex(1f)
+                            }
+                        }
+                        Text {
+                            attr {
+                                text("关闭")
+                                fontSize(14f)
+                                color(McColor.primary)
+                            }
+                            event {
+                                click { ctx.showEmojiPanel = false }
+                            }
+                        }
+                    }
+                    for (row in EMOJIS.chunked(7)) {
+                        View {
+                            attr {
+                                flexDirectionRow()
+                                marginBottom(8f)
+                            }
+                            for (e in row) {
+                                View {
+                                    attr {
+                                        flex(1f)
+                                        allCenter()
+                                        padding(6f)
+                                    }
+                                    Text {
+                                        attr {
+                                            text(e)
+                                            fontSize(24f)
+                                        }
+                                    }
+                                    event {
+                                        click { ctx.appendEmoji(e) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(44f)
+                            marginTop(8f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.primarySoft)
+                            allCenter()
+                        }
+                        Text {
+                            attr {
+                                text("表情消息（选图发送）")
+                                fontSize(14f)
+                                color(McColor.primary)
+                            }
+                        }
+                        event {
+                            click { ctx.showEmojiPanel = false; ctx.sendSticker() }
+                        }
+                    }
+                }
+            }
+
+            // 会话内搜索面板（底部弹层）
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    visibility(ctx.showSearchPanel)
+                }
+                event {
+                    click { ctx.showSearchPanel = false }
+                }
+                View {
+                    attr {
+                        positionType(FlexPositionType.ABSOLUTE)
+                        left(0f)
+                        right(0f)
+                        bottom(0f)
+                        height(440f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    View {
+                        attr {
+                            flexDirectionRow()
+                            alignItemsCenter()
+                            marginBottom(12f)
+                        }
+                        Text {
+                            attr {
+                                text("查找消息")
+                                fontSize(16f)
+                                fontWeightBold()
+                                color(McColor.text)
+                                flex(1f)
+                            }
+                        }
+                        Text {
+                            attr {
+                                text("关闭")
+                                fontSize(14f)
+                                color(McColor.primary)
+                            }
+                            event {
+                                click { ctx.showSearchPanel = false }
+                            }
+                        }
+                    }
+                    View {
+                        attr {
+                            flexDirectionRow()
+                            marginBottom(8f)
+                        }
+                        Input {
+                            attr {
+                                flex(1f)
+                                height(40f)
+                                fontSize(15f)
+                                color(McColor.text)
+                                placeholderColor(McColor.textHint)
+                                backgroundColor(McColor.textField)
+                                borderRadius(20f)
+                                placeholder("输入关键词")
+                            }
+                            event {
+                                textDidChange { ctx.onSearchInput(it.text) }
+                            }
+                        }
+                        View {
+                            attr {
+                                width(64f)
+                                height(40f)
+                                borderRadius(20f)
+                                backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                                allCenter()
+                                marginLeft(8f)
+                            }
+                            Text {
+                                attr {
+                                    text("搜索")
+                                    fontSize(14f)
+                                    color(Color.WHITE)
+                                }
+                            }
+                            event {
+                                click { ctx.doSearch() }
+                            }
+                        }
+                    }
+                    Text {
+                        attr {
+                            text(if (ctx.searching) "搜索中…" else "")
+                            fontSize(12f)
+                            color(McColor.textHint)
+                            height(if (ctx.searching) 20f else 0f)
+                        }
+                    }
+                    List {
+                        attr {
+                            flex(1f)
+                        }
+                        vfor({ ctx.searchResults }) { hit ->
+                            View {
+                                attr {
+                                    height(64f)
+                                    flexDirectionRow()
+                                    alignItemsCenter()
+                                    borderRadius(12f)
+                                    marginBottom(6f)
+                                    paddingLeft(8f)
+                                }
+                                mcAvatar(colorFromHex("#3B7BF6"), hit.senderNickname.ifEmpty { "?" }, 36f)
+                                View {
+                                    attr {
+                                        flex(1f)
+                                        flexDirectionColumn()
+                                        marginLeft(10f)
+                                    }
+                                    Text {
+                                        attr {
+                                            text(hit.senderNickname)
+                                            fontSize(13f)
+                                            color(McColor.text)
+                                            lines(1)
+                                        }
+                            }
+                                    Text {
+                                        attr {
+                                            text(hit.content.take(40))
+                                            fontSize(12f)
+                                            color(McColor.textSub)
+                                            lines(1)
+                                        }
+                                    }
+                                }
+                                Text {
+                                    attr {
+                                        text(formatTimestamp(hit.createdAt))
+                                        fontSize(10f)
+                                        color(McColor.textHint)
+                                    }
+                                }
+                                event {
+                                    click { ctx.locateSearchHit(hit) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 多选：顶部条
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    height(56f)
+                    backgroundColor(McColor.card)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                    paddingLeft(16f)
+                    paddingRight(16f)
+                    visibility(ctx.multiSelect)
+                }
+                Text {
+                    attr {
+                        text("已选 ${ctx.selectedIds.size} 项")
+                        fontSize(16f)
+                        fontWeightBold()
+                        color(McColor.text)
+                        flex(1f)
+                    }
+                }
+                Text {
+                    attr {
+                        text("取消")
+                        fontSize(14f)
+                        color(McColor.primary)
+                    }
+                    event {
+                        click { ctx.exitMultiSelect() }
+                    }
+                }
+            }
+
+            // 多选：底部合并转发条
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    bottom(0f)
+                    height(56f)
+                    backgroundColor(McColor.card)
+                    flexDirectionRow()
+                    alignItemsCenter()
+                    padding(8f)
+                    visibility(ctx.multiSelect)
+                }
+                View {
+                    attr {
+                        flex(1f)
+                        height(40f)
+                        borderRadius(20f)
+                        backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                        allCenter()
+                    }
+                    Text {
+                        attr {
+                            text("合并转发")
+                            fontSize(14f)
+                            color(Color.WHITE)
+                        }
+                    }
+                    event {
+                        click { ctx.doMergeForward() }
+                    }
+                }
+            }
+
+            // 成员操作弹层
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.memberActionTarget != null)
+                }
+                event {
+                    click { ctx.memberActionTarget = null }
+                }
+                View {
+                    attr {
+                        height(320f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text(ctx.memberActionTarget?.user?.nickname?.ifEmpty { "成员" } ?: "成员")
+                            fontSize(15f)
+                            fontWeightBold()
+                            color(McColor.text)
+                            marginBottom(12f)
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            marginBottom(8f)
+                            visibility(ctx.memberActionTarget?.role == "member" && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("设为管理员")
+                                fontSize(15f)
+                                color(McColor.text)
+                            }
+                        }
+                        event {
+                            click { ctx.setMemberAdmin(true) }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            marginBottom(8f)
+                            visibility(ctx.memberActionTarget?.role == "admin" && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("取消管理员")
+                                fontSize(15f)
+                                color(McColor.text)
+                            }
+                        }
+                        event {
+                            click { ctx.setMemberAdmin(false) }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            marginBottom(8f)
+                            visibility(ctx.memberActionTarget?.mutedUntil != null && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("解除禁言")
+                                fontSize(15f)
+                                color(McColor.text)
+                            }
+                        }
+                        event {
+                            click { ctx.unmuteMember() }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            marginBottom(8f)
+                            visibility(ctx.memberActionTarget?.role != "owner" && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("禁言")
+                                fontSize(15f)
+                                color(McColor.text)
+                            }
+                        }
+                        event {
+                            click { ctx.openMuteInput() }
+                        }
+                    }
+                    View {
+                attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            marginBottom(8f)
+                            visibility(ctx.memberActionTarget?.role != "owner" && ctx.myId == ctx.convOwnerId && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("转让群主")
+                                fontSize(15f)
+                                color(McColor.primary)
+                            }
+                        }
+                        event {
+                            click { ctx.transferOwner() }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.dangerSoft)
+                            allCenter()
+                            marginBottom(8f)
+                            visibility(ctx.memberActionTarget?.role != "owner" && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("踢出群聊")
+                                fontSize(15f)
+                                color(McColor.danger)
+                            }
+                        }
+                        event {
+                            click { ctx.kickMember() }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            visibility(ctx.convType == 2 && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text("改群名")
+                                fontSize(15f)
+                                color(McColor.text)
+                            }
+                        }
+                        event {
+                            click { ctx.openRenameInput() }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                            visibility(ctx.convType == 2 && ctx.canManage())
+                        }
+                        Text {
+                            attr {
+                                text(if (ctx.muteAll) "解除全员禁言" else "全员禁言")
+                                fontSize(15f)
+                                color(McColor.text)
+                            }
+                        }
+                        event {
+                            click { ctx.toggleMuteAll() }
+                        }
+                    }
+                    View {
+                attr {
+                            height(46f)
+                            borderRadius(10f)
+                            backgroundColor(McColor.textField)
+                            allCenter()
+                        }
+                        Text {
+                            attr {
+                                text("关闭")
+                                fontSize(15f)
+                                color(McColor.textHint)
+                            }
+                        }
+                        event {
+                            click { ctx.memberActionTarget = null }
+                        }
+                    }
+                }
+            }
+
+            // 改群名输入弹层
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showRenameInput)
+                }
+                event {
+                    click { ctx.showRenameInput = false }
+                }
+                View {
+                    attr {
+                        height(220f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text("修改群名")
+                            fontSize(16f)
+                            fontWeightBold()
+                            color(McColor.text)
+                            marginBottom(12f)
+                        }
+                    }
+                    Input {
+                        attr {
+                            flex(1f)
+                            fontSize(15f)
+                            color(McColor.text)
+                            backgroundColor(McColor.textField)
+                            borderRadius(10f)
+                            placeholder("输入新的群名")
+                        }
+                        event {
+                            textDidChange { ctx.renameValue = it.text }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(44f)
+                            flexDirectionRow()
+                            marginTop(12f)
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                borderRadius(10f)
+                                backgroundColor(McColor.textField)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("取消")
+                                    fontSize(15f)
+                                    color(McColor.textSub)
+                                }
+                            }
+                            event {
+                                click { ctx.showRenameInput = false }
+                            }
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                marginLeft(12f)
+                                borderRadius(10f)
+                                backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("确定")
+                                    fontSize(15f)
+                                    color(Color.WHITE)
+                                }
+                            }
+                            event {
+                                click { ctx.doRename() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 禁言分钟数输入弹层
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showMuteInput)
+                }
+                event {
+                    click { ctx.showMuteInput = false }
+                }
+                View {
+                    attr {
+                        height(220f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text("禁言分钟数")
+                            fontSize(16f)
+                            fontWeightBold()
+                            color(McColor.text)
+                            marginBottom(12f)
+                        }
+                    }
+                    Input {
+                        attr {
+                            flex(1f)
+                            fontSize(15f)
+                            color(McColor.text)
+                            backgroundColor(McColor.textField)
+                            borderRadius(10f)
+                            placeholder("分钟数，0 解除")
+                        }
+                        event {
+                            textDidChange { ctx.muteMinutes = it.text }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(44f)
+                            flexDirectionRow()
+                            marginTop(12f)
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                borderRadius(10f)
+                                backgroundColor(McColor.textField)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("取消")
+                                    fontSize(15f)
+                                    color(McColor.textSub)
+                                }
+                            }
+                            event {
+                                click { ctx.showMuteInput = false }
+                            }
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                marginLeft(12f)
+                                borderRadius(10f)
+                                backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("确定")
+                                    fontSize(15f)
+                                    color(Color.WHITE)
+                                }
+                            }
+                            event {
+                                click { ctx.doMute() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 举报理由输入弹层
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showReportInput)
+                }
+                event {
+                    click { ctx.showReportInput = false }
+                }
+                View {
+                    attr {
+                        height(240f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text("举报消息")
+                            fontSize(16f)
+                            fontWeightBold()
+                            color(McColor.text)
+                            marginBottom(12f)
+                        }
+                    }
+                    Input {
+                        attr {
+                            flex(1f)
+                            fontSize(15f)
+                            color(McColor.text)
+                            backgroundColor(McColor.textField)
+                            borderRadius(10f)
+                            placeholder("输入举报理由")
+                        }
+                        event {
+                            textDidChange { ctx.reportReason = it.text }
+                        }
+                    }
+                    View {
+                        attr {
+                            height(44f)
+                            flexDirectionRow()
+                            marginTop(12f)
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                borderRadius(10f)
+                                backgroundColor(McColor.textField)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("取消")
+                                    fontSize(15f)
+                                    color(McColor.textSub)
+                                }
+                            }
+                            event {
+                                click { ctx.showReportInput = false }
+                            }
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                marginLeft(12f)
+                                borderRadius(10f)
+                                backgroundLinearGradient(Direction.TO_BOTTOM, *primaryGradient)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("提交")
+                                    fontSize(15f)
+                                    color(Color.WHITE)
+                                }
+                            }
+                            event {
+                                click { ctx.doReport() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 通用确认弹层
+            View {
+                attr {
+                    positionType(FlexPositionType.ABSOLUTE)
+                    left(0f)
+                    right(0f)
+                    top(0f)
+                    bottom(0f)
+                    backgroundColor(Color(0x66000000))
+                    justifyContentFlexEnd()
+                    visibility(ctx.showConfirm)
+                }
+                event {
+                    click { ctx.showConfirm = false }
+                }
+                View {
+                    attr {
+                        height(200f)
+                        backgroundColor(McColor.card)
+                        borderRadius(20f, 20f, 0f, 0f)
+                        padding(16f)
+                        flexDirectionColumn()
+                    }
+                    Text {
+                        attr {
+                            text(ctx.confirmText)
+                            fontSize(15f)
+                            color(McColor.text)
+                            flex(1f)
+                            textAlignCenter()
+                        }
+                    }
+                    View {
+                        attr {
+                            height(44f)
+                            flexDirectionRow()
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                borderRadius(10f)
+                                backgroundColor(McColor.textField)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("取消")
+                                    fontSize(15f)
+                                    color(McColor.textSub)
+                                }
+                            }
+                            event {
+                                click { ctx.showConfirm = false }
+                            }
+                        }
+                        View {
+                            attr {
+                                flex(1f)
+                                height(44f)
+                                marginLeft(12f)
+                                borderRadius(10f)
+                                backgroundColor(McColor.danger)
+                                allCenter()
+                            }
+                            Text {
+                                attr {
+                                    text("确定")
+                                    fontSize(15f)
+                                    color(Color.WHITE)
+                                }
+                            }
+                            event {
+                                click { ctx.confirmAction?.invoke(); ctx.showConfirm = false }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -655,6 +1639,8 @@ internal class ChatPage : Pager() {
                         messages.diffUpdate(fetched + pending)
                         hasMore = page.hasMore
                         error = ""
+                        // 未读分割线：最新一页里第一条 id > lastReadId 的消息
+                        firstUnreadId = fetched.firstOrNull { it.id > lastReadId && it.id > 0 }?.id ?: 0L
                         scrollToBottom()
                         markReadLatest()
                     }
@@ -1108,6 +2094,454 @@ internal class ChatPage : Pager() {
         inputRef?.view?.setText(newText)
     }
 
+    // ---- 草稿 ----
+    private fun saveDraft() {
+        if (convId <= 0) return
+        Prefs.set("mc_draft_${convId}", input)
+    }
+
+    // ---- 表情面板 ----
+    internal fun appendEmoji(emoji: String) {
+        val next = input + emoji
+        input = next
+        inputRef?.view?.setText(next)
+    }
+
+    /** 表情消息：选图 → 上传 sticker → WS 发 sticker 帧 */
+    internal fun sendSticker() {
+        if (convId <= 0) return
+        acquireModule<com.modernchat.mobile.platform.ImagePickerModule>(
+            com.modernchat.mobile.platform.ImagePickerModule.MODULE_NAME,
+        ).pickImage { url ->
+            if (url == null) {
+                runOnKuikly { error = "未选择图片" }
+                return@pickImage
+            }
+            runOnKuikly { sendStickerUrl(url) }
+        }
+    }
+
+    private fun sendStickerUrl(url: String) {
+        val clientMsgId = newClientMsgId()
+        val optimistic = MessageDto(
+            id = 0,
+            conversationId = convId,
+            senderId = myId,
+            clientMsgId = clientMsgId,
+            msgType = "sticker",
+            content = url,
+            createdAt = "",
+        )
+        messages.diffUpdate(messages.toList() + optimistic)
+        if (!ChatRuntime.sendChat(convId, url, clientMsgId, msgType = "sticker")) {
+            failedIds.add(clientMsgId)
+        }
+        scrollToBottom()
+    }
+
+    // ---- 会话内搜索 ----
+    internal fun openSearchPanel() {
+        showSearchPanel = true
+        searchResults.diffUpdate(emptyList())
+    }
+
+    internal fun onSearchInput(text: String) {
+        searchKw = text
+    }
+
+    internal fun doSearch() {
+        val kw = searchKw.trim()
+        if (kw.isEmpty()) return
+        searching = true
+        ChatRuntime.io {
+            runCatching { ChatRuntime.searchMessages(kw, convId) }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        searchResults.diffUpdate(list)
+                        searching = false
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "search messages failed: ${e.message}")
+                    runOnKuikly {
+                        searching = false
+                        error = e.message ?: "搜索失败"
+                    }
+                }
+        }
+    }
+
+    internal fun locateSearchHit(hit: SearchHitDto) {
+        showSearchPanel = false
+        val idx = messages.indexOfFirst { it.id == hit.messageId }
+        if (idx >= 0) {
+            scrollToMessage(idx)
+            notice = "已定位到该消息"
+        } else {
+            notice = "该消息不在当前已加载的消息中"
+        }
+    }
+
+    /** 滚动到指定 index 的消息（估算偏移） */
+    internal fun scrollToMessage(index: Int) {
+        val list = listRef?.view ?: return
+        val contentHeight = list.contentView?.frame?.height ?: return
+        val viewport = list.frame.height
+        val rowHeight = 70f
+        val offset = (index * rowHeight).coerceIn(0f, (contentHeight - viewport).coerceAtLeast(0f))
+        list.setContentOffset(0f, offset, false)
+    }
+
+    // ---- 多选 / 合并转发 ----
+    internal fun enterMultiSelect() {
+        actionTarget = null
+        multiSelect = true
+        selectedIds.diffUpdate(emptyList())
+    }
+
+    internal fun exitMultiSelect() {
+        multiSelect = false
+        selectedIds.diffUpdate(emptyList())
+    }
+
+    internal fun toggleSelect(id: Long) {
+        val cur = selectedIds.toList()
+        val next = if (cur.contains(id)) cur.filterNot { it == id } else cur + id
+        selectedIds.diffUpdate(next)
+    }
+
+    internal fun doMergeForward() {
+        val picked = messages.filter { selectedIds.contains(it.id) && it.id > 0 }
+        if (picked.isEmpty()) {
+            notice = "请先选择消息"
+            return
+        }
+        val items = picked.map { m ->
+            ChatCardItemDto(
+                n = senderName(m.senderId),
+                t = m.msgType,
+                m = m.createdAt,
+                c = summaryOf(m),
+            )
+        }
+        val card = ChatCardDto(v = 1, title = "合并聊天记录", items = items)
+        val json = ApiClient.json.encodeToString(ChatCardDto.serializer(), card)
+        val clientMsgId = newClientMsgId()
+        messages.diffUpdate(messages.toList() + MessageDto(
+            id = 0,
+            conversationId = convId,
+            senderId = myId,
+            clientMsgId = clientMsgId,
+            msgType = "chatcard",
+            content = json,
+            createdAt = "",
+        ))
+        exitMultiSelect()
+        if (!ChatRuntime.sendChat(convId, json, clientMsgId, msgType = "text")) {
+            failedIds.add(clientMsgId)
+        }
+        scrollToBottom()
+        notice = "已合并转发"
+    }
+
+    private fun senderName(senderId: Long): String {
+        if (senderId == myId) return "我"
+        val m = members.firstOrNull { it.userId == senderId }
+        return m?.user?.nickname?.ifEmpty { "" } ?: ""
+    }
+
+    private fun summaryOf(m: MessageDto): String = when (m.msgType) {
+        "image" -> "[图片]"
+        "video" -> "[视频]"
+        "audio" -> "[语音]"
+        "file" -> "[文件]"
+        "sticker" -> "[表情]"
+        "chatcard" -> "[聊天记录]"
+        else -> m.content.take(60)
+    }
+
+    // ---- 群管理 ----
+    internal fun canManage(): Boolean = convType == 2 && (myId == convOwnerId || members.any { it.userId == myId && it.role == "admin" })
+
+    internal fun openRenameInput() {
+        memberActionTarget = null
+        renameValue = title
+        showRenameInput = true
+    }
+
+    internal fun doRename() {
+        val name = renameValue.trim()
+        if (name.isEmpty()) return
+        showRenameInput = false
+        ChatRuntime.io {
+            runCatching { ChatRuntime.renameConversation(convId, name) }
+                .onSuccess {
+                    runOnKuikly {
+                        title = name
+                        notice = "已修改群名"
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "rename failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "修改群名失败" }
+                }
+        }
+    }
+
+    internal fun openMuteInput() {
+        muteTargetUserId = memberActionTarget?.userId ?: 0L
+        muteMinutes = "30"
+        showMuteInput = true
+    }
+
+    internal fun doMute() {
+        val minutes = muteMinutes.trim().toIntOrNull() ?: 0
+        val userId = muteTargetUserId
+        showMuteInput = false
+        if (userId <= 0) return
+        ChatRuntime.io {
+            runCatching { ChatRuntime.muteMember(convId, userId, minutes) }
+                .onSuccess {
+                    runOnKuikly {
+                        replaceMember(userId) { it.copy(mutedUntil = if (minutes > 0) "muted" else null) }
+                        notice = if (minutes > 0) "已禁言" else "已解除禁言"
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "mute failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "禁言失败" }
+                }
+        }
+    }
+
+    internal fun unmuteMember() {
+        val userId = memberActionTarget?.userId ?: return
+        memberActionTarget = null
+        ChatRuntime.io {
+            runCatching { ChatRuntime.muteMember(convId, userId, 0) }
+                .onSuccess {
+                    runOnKuikly {
+                        replaceMember(userId) { it.copy(mutedUntil = null) }
+                        notice = "已解除禁言"
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "unmute failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "解除禁言失败" }
+                }
+        }
+    }
+
+    internal fun setMemberAdmin(admin: Boolean) {
+        val userId = memberActionTarget?.userId ?: return
+        memberActionTarget = null
+        ChatRuntime.io {
+            runCatching { ChatRuntime.setMemberAdmin(convId, userId, admin) }
+                .onSuccess {
+                    runOnKuikly {
+                        replaceMember(userId) { it.copy(role = if (admin) "admin" else "member") }
+                        notice = if (admin) "已设为管理员" else "已取消管理员"
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "set admin failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "操作失败" }
+                }
+        }
+    }
+
+    internal fun transferOwner() {
+        val userId = memberActionTarget?.userId ?: return
+        memberActionTarget = null
+        showConfirm = true
+        confirmText = "确认将群主转让给该成员？"
+        confirmAction = {
+            ChatRuntime.io {
+                runCatching { ChatRuntime.transferOwner(convId, userId) }
+                    .onSuccess {
+                        runOnKuikly {
+                            convOwnerId = userId
+                            replaceMember(userId) { it.copy(role = "owner") }
+                            notice = "已转让群主"
+                        }
+                    }
+                    .onFailure { e ->
+                        McLog.e("MC", "transfer owner failed: ${e.message}")
+                        runOnKuikly { error = e.message ?: "转让失败" }
+                    }
+            }
+        }
+    }
+
+    internal fun kickMember() {
+        val userId = memberActionTarget?.userId ?: return
+        memberActionTarget = null
+        showConfirm = true
+        confirmText = "确认将该成员移出群聊？"
+        confirmAction = {
+            ChatRuntime.io {
+                runCatching { ChatRuntime.kickMember(convId, userId) }
+                    .onSuccess {
+                        runOnKuikly {
+                            members.diffUpdate(members.toList().filterNot { it.userId == userId })
+                            notice = "已移出群聊"
+                        }
+                    }
+                    .onFailure { e ->
+                        McLog.e("MC", "kick failed: ${e.message}")
+                        runOnKuikly { error = e.message ?: "踢人失败" }
+                    }
+            }
+        }
+    }
+
+    internal fun toggleMuteAll() {
+        val next = !muteAll
+        ChatRuntime.io {
+            runCatching { ChatRuntime.setMuteAll(convId, next) }
+                .onSuccess {
+                    runOnKuikly {
+                        muteAll = next
+                        notice = if (next) "已开启全员禁言" else "已解除全员禁言"
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "mute all failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "操作失败" }
+                }
+        }
+    }
+
+    private fun replaceMember(userId: Long, transform: (com.modernchat.mobile.data.model.ConversationMemberDto) -> com.modernchat.mobile.data.model.ConversationMemberDto) {
+        val cur = members.toList()
+        val idx = cur.indexOfFirst { it.userId == userId }
+        if (idx < 0) return
+        val next = cur.toMutableList()
+        next[idx] = transform(cur[idx])
+        members.diffUpdate(next)
+    }
+
+    // ---- 长按菜单补齐 ----
+    internal fun loadFavorites() {
+        ChatRuntime.io {
+            runCatching { ChatRuntime.loadFavorites() }
+                .onSuccess { list ->
+                    runOnKuikly {
+                        favoriteIds.diffUpdate(list.map { it.messageId })
+                    }
+                }
+                .onFailure { e -> McLog.e("MC", "load favorites failed: ${e.message}") }
+        }
+    }
+
+    internal fun toggleFavorite() {
+        val msg = actionTarget ?: return
+        actionTarget = null
+        if (msg.isPending()) return
+        val fav = favoriteIds.contains(msg.id)
+        ChatRuntime.io {
+            runCatching {
+                if (fav) ChatRuntime.unfavoriteMessage(msg.id) else ChatRuntime.favoriteMessage(msg.id)
+            }.onSuccess {
+                runOnKuikly {
+                    val cur = favoriteIds.toList()
+                    favoriteIds.diffUpdate(if (fav) cur.filterNot { it == msg.id } else cur + msg.id)
+                    notice = if (fav) "已取消收藏" else "已收藏"
+                }
+            }.onFailure { e ->
+                McLog.e("MC", "favorite failed: ${e.message}")
+                runOnKuikly { error = e.message ?: "收藏失败" }
+            }
+        }
+    }
+
+    internal fun openReportInput() {
+        val msg = actionTarget ?: return
+        actionTarget = null
+        if (msg.isPending()) return
+        reportTargetId = msg.id
+        reportReason = ""
+        showReportInput = true
+    }
+
+    internal fun doReport() {
+        val reason = reportReason.trim()
+        val id = reportTargetId
+        showReportInput = false
+        if (id <= 0 || reason.isEmpty()) return
+        ChatRuntime.io {
+            runCatching { ChatRuntime.reportMessage(id, reason) }
+                .onSuccess {
+                    runOnKuikly { notice = "已提交举报" }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "report failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "举报失败" }
+                }
+        }
+    }
+
+    internal fun deleteForMe() {
+        val msg = actionTarget ?: return
+        actionTarget = null
+        if (msg.isPending()) return
+        ChatRuntime.io {
+            runCatching { ChatRuntime.deleteMessageForMe(convId, msg.id) }
+                .onSuccess {
+                    runOnKuikly {
+                        messages.diffUpdate(messages.toList().filterNot { it.id == msg.id })
+                        notice = "已从你的记录中删除"
+                    }
+                }
+                .onFailure { e ->
+                    McLog.e("MC", "delete for me failed: ${e.message}")
+                    runOnKuikly { error = e.message ?: "删除失败" }
+                }
+        }
+    }
+
+    internal fun confirmClearHistory() {
+        actionTarget = null
+        showConfirm = true
+        confirmText = "确认清空聊天记录？"
+        confirmAction = {
+            ChatRuntime.io {
+                runCatching { ChatRuntime.clearMessages(convId) }
+                    .onSuccess {
+                        runOnKuikly {
+                            messages.diffUpdate(emptyList())
+                            notice = "已清空聊天记录"
+                        }
+                    }
+                    .onFailure { e ->
+                        McLog.e("MC", "clear failed: ${e.message}")
+                        runOnKuikly { error = e.message ?: "清空失败" }
+                    }
+            }
+        }
+    }
+
+    // ---- WS 帧 ----
+    private fun onUserChangeFrame(frame: JsonObject) {
+        val userId = frame["userId"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
+        val nickname = frame["nickname"]?.jsonPrimitive?.content ?: ""
+        val avatar = frame["avatar"]?.jsonPrimitive?.content ?: ""
+        val avatarColor = frame["avatarColor"]?.jsonPrimitive?.content ?: ""
+        val cur = members.toList()
+        val idx = cur.indexOfFirst { it.userId == userId }
+        if (idx >= 0) {
+            val next = cur.toMutableList()
+            val m = next[idx]
+            next[idx] = m.copy(user = m.user.copy(nickname = nickname, avatar = avatar, avatarColor = avatarColor))
+            members.diffUpdate(next)
+        }
+    }
+
+    private fun onAdminDeletedFrame(frame: JsonObject) {
+        val messageId = frame["messageId"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
+        messages.diffUpdate(messages.toList().filterNot { it.id == messageId })
+    }
+
     private fun close() {
         acquireModule<RouterModule>(RouterModule.MODULE_NAME).closePage()
     }
@@ -1117,10 +2551,41 @@ private fun ViewContainer<*, *>.chatMessageRow(
     msg: MessageDto,
     mine: Boolean,
     failed: () -> Boolean,
+    favorited: () -> Boolean,
+    showUnreadDivider: Boolean,
+    multiSelect: Boolean,
+    selected: () -> Boolean,
     onLongPress: () -> Unit,
+    onToggleSelect: () -> Unit,
     onMedia: () -> Unit,
     onRetry: () -> Unit,
 ) {
+    // 未读分割线
+    if (showUnreadDivider) {
+        View {
+            attr {
+                flex(1f)
+                allCenter()
+                marginTop(12f)
+                marginBottom(12f)
+            }
+            View {
+                attr {
+                    backgroundColor(McColor.card)
+                    borderRadius(8f)
+                    padding(10f, 2f)
+                    allCenter()
+                }
+                Text {
+                    attr {
+                        text("以下为未读消息")
+                        fontSize(11f)
+                        color(McColor.textHint)
+                    }
+                }
+            }
+        }
+    }
     View {
         attr {
             flexDirectionRow()
@@ -1129,7 +2594,29 @@ private fun ViewContainer<*, *>.chatMessageRow(
         }
         event {
             longPress { onLongPress() }
-            click { if (failed()) onRetry() }
+            click { if (multiSelect) onToggleSelect() else if (failed()) onRetry() }
+        }
+
+        // 多选勾选框
+        if (multiSelect) {
+                    View {
+                        attr {
+                            width(22f)
+                            height(22f)
+                            borderRadius(11f)
+                            backgroundColor(if (selected()) McColor.primary else McColor.card)
+                            allCenter()
+                            marginRight(8f)
+                        }
+                        Text {
+                            attr {
+                                text("✓")
+                                fontSize(13f)
+                                color(Color.WHITE)
+                                visibility(selected())
+                            }
+                        }
+                    }
         }
 
         // 已撤回：居中系统提示条
@@ -1219,6 +2706,9 @@ private fun ViewContainer<*, *>.chatMessageRow(
                             color(if (mine) Color.WHITE else McColor.text)
                         }
                     }
+                } else if (msg.msgType == "chatcard") {
+                    // 合并转发聊天记录卡片
+                    chatCardView(msg, mine)
                 } else {
                     // video/audio/file：点击播放/打开；表情/卡片仍占位
                     val clickable = msg.msgType == "video" || msg.msgType == "audio" || msg.msgType == "file"
@@ -1274,22 +2764,38 @@ private fun ViewContainer<*, *>.chatMessageRow(
                     }
                 }
             }
-            Text {
+            View {
                 attr {
-                    text(
-                        buildString {
-                            when {
-                                failed() -> append("发送失败，点此重试")
-                                msg.isPending() -> append("发送中…")
-                                else -> append(formatTimestamp(msg.createdAt))
-                            }
-                            if (msg.forwarded) append(" · 转发")
-                            if (msg.editedAt != null) append(" · 已编辑")
+                    flexDirectionRow()
+                    alignItemsCenter()
+                }
+                if (favorited()) {
+                    Text {
+                        attr {
+                            text("★")
+                            fontSize(11f)
+                            color(McColor.warning)
+                            marginRight(4f)
                         }
-                    )
-                    fontSize(10f)
-                    color(if (failed()) McColor.danger else McColor.textHint)
-                    marginTop(4f)
+                    }
+                }
+                Text {
+                    attr {
+                        text(
+                            buildString {
+                                when {
+                                    failed() -> append("发送失败，点此重试")
+                                    msg.isPending() -> append("发送中…")
+                                    else -> append(formatTimestamp(msg.createdAt))
+                                }
+                                if (msg.forwarded) append(" · 转发")
+                                if (msg.editedAt != null) append(" · 已编辑")
+                            }
+                        )
+                        fontSize(10f)
+                        color(if (failed()) McColor.danger else McColor.textHint)
+                        marginTop(4f)
+                    }
                 }
             }
             }
@@ -1421,6 +2927,26 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
                     click { page.toggleRecord() }
                 }
             }
+            // 表情按钮
+            View {
+                attr {
+                    width(40f)
+                    height(40f)
+                    borderRadius(20f)
+                    backgroundColor(McColor.textField)
+                    allCenter()
+                    marginRight(8f)
+                }
+                Text {
+                    attr {
+                        text("😀")
+                        fontSize(18f)
+                    }
+                }
+                event {
+                    click { page.showEmojiPanel = true }
+                }
+            }
             Input {
                 ref { page.inputRef = it }
                 attr {
@@ -1474,6 +3000,7 @@ private fun ViewContainer<*, *>.chatInputBar(page: ChatPage) {
 private fun ViewContainer<*, *>.memberRow(
     m: com.modernchat.mobile.data.model.ConversationMemberDto,
     onPick: () -> Unit = {},
+    onLongPress: () -> Unit = {},
 ) {
     View {
         attr {
@@ -1484,6 +3011,7 @@ private fun ViewContainer<*, *>.memberRow(
         }
         event {
             click { onPick() }
+            longPress { onLongPress() }
         }
         mcAvatar(colorFromHex(m.user.avatarColor), m.user.nickname, 40f)
         View {
@@ -1561,4 +3089,44 @@ private fun mediaPlaceholder(msgType: String): String = when (msgType) {
     "sticker" -> "[表情]"
     "chatcard" -> "[聊天记录]"
     else -> "[$msgType]"
+}
+
+/** 合并转发聊天记录卡片：解析 JSON，展示标题 + 摘要列表 */
+private fun ViewContainer<*, *>.chatCardView(msg: MessageDto, mine: Boolean) {
+    val card = runCatching {
+        ApiClient.json.decodeFromString(ChatCardDto.serializer(), msg.content)
+    }.getOrNull()
+    View {
+        attr {
+            backgroundColor(if (mine) Color(0x33FFFFFF) else McColor.textField)
+            borderRadius(10f)
+            padding(10f)
+        }
+        Text {
+            attr {
+                text(card?.title?.ifEmpty { "聊天记录" } ?: "聊天记录")
+                fontSize(13f)
+                fontWeightBold()
+                color(if (mine) Color.WHITE else McColor.text)
+                marginBottom(6f)
+            }
+        }
+        if (card != null && card.items.isNotEmpty()) {
+            View {
+                attr {
+                    flexDirectionColumn()
+                }
+                for (item in card.items) {
+                    Text {
+                        attr {
+                            text("${item.n}：${item.c}")
+                            fontSize(12f)
+                            color(if (mine) Color.WHITE else McColor.textSub)
+                            marginBottom(3f)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

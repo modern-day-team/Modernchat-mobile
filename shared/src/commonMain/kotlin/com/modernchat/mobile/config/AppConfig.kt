@@ -17,6 +17,9 @@ object AppConfig {
     const val PREF_BASE_URL = "mc_base_url"
     const val PREF_USER = "mc_user_json"
 
+    /** 深色模式开关（"1" 开 / "0" 关），页面 created() 时读一次并应用 McColor.applyDark */
+    const val PREF_DARK_MODE = "mc_dark_mode"
+
     /** 拉历史消息的页大小，服务端 beforeId 模式上限 50 */
     const val MESSAGE_PAGE_SIZE = 30
 
