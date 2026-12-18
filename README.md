@@ -9,7 +9,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | 功能 | 说明 |
 | --- | --- |
 | 登录 / 退出 | `POST /api/auth/login`，Bearer JWT；**开启 2FA 的账号进入第二因子表单**（TOTP / 邮箱验证码 / 恢复码，`POST /api/auth/2fa/verify`）；token + 用户信息落 SharedPreferences，重启免登录；401 / `kicked` / 鉴权类 `error` 帧自动回登录页 |
-| 端到端加密（E2EE） | 主仓库默认开启并由服务端托管会话密钥：`GET /api/e2ee/conversations/:id/key` 取 `key`，Android 端 AES-256-GCM 加解密 `enc1.` 信封（与主仓库同口径）；密文异步解密、解密失败显示占位、加密失败不发明文、加密媒体上报 `protected-urls`、`e2ee_state` 帧同步；SQLite 缓存只存密文原文 |
+| 端到端加密（E2EE） | 主仓库默认开启并由服务端托管会话密钥：`GET /api/e2ee/conversations/:id/key` 取 `key`，Android（javax.crypto）/ H5（WebCrypto）双端 AES-256-GCM 加解密 `enc1.` 信封（与主仓库同口径）；密文异步解密、解密失败显示占位、加密失败不发明文、加密媒体上报 `protected-urls`、`e2ee_state` 帧同步；SQLite 缓存只存密文原文 |
 | 主界面（微信式） | 底部四 Tab：**微信 / 通讯录 / 发现 / 我**，内容区绝对叠放切换；微信 Tab 标题与角标显示总未读，通讯录 Tab 角标显示待处理好友申请，Tab 带选中指示条 |
 | 本地缓存（SQLite） | 会话快照 + 每个会话最近 200 条消息落 SQLite（`modernchat_cache.db`）：冷启动先展示缓存再拉网络，断网仍可翻历史；退出登录清空。Android 用 `SQLiteOpenHelper`，H5 目前内存兜底 |
 | 会话列表 | `GET /api/conversations`，头像/昵称/最后消息预览/时间/未读数；WS 收到 `message`、`conv_change`、`read` 自动刷新 |
@@ -35,7 +35,7 @@ ModernChat 移动端，基于腾讯 [Kuikly](https://github.com/Tencent-TDS/Kuik
 | WebSocket | `/ws?token=JWT`，25s 心跳、指数退避重连（1s→30s）、`kicked` 与鉴权类 `error` 帧停止重连并清登录态 |
 | Agent 兼容 | `message` 帧 `from.kind=agent` 与 E2EE 端侧 Agent 信封还原为 `Agent · 昵称` 气泡；`agent_*` 流式帧暂忽略 |
 
-未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、二维码相机扫描（当前扫码确认为粘贴链接/票据）、合并转发（chatcard）、iOS / H5 / 鸿蒙宿主；H5 端 E2EE 加解密暂未实现（显示「无法解密的加密消息」占位）。
+未做（后续迭代）：群管理操作（禁言/管理员/转让/踢人）、相机扫描二维码（扫码确认当前为粘贴链接/票据）、合并转发（chatcard）、iOS / 鸿蒙宿主。
 
 ## 跨端契约自检
 
