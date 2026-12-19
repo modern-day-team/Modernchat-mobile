@@ -80,4 +80,9 @@ dependencies {
     // 视频流式播放（边下边播 + 播放进度）
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+    // 相机扫码（CameraX 预览/分析 + MLKit 二维码识别）；1.3.x 与 AGP 7.4.2 / compileSdk 34 兼容
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
 }

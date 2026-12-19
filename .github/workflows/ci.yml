@@ -1,0 +1,66 @@
+# ============================================================================
+# CI：推送 main / PR 时跑版本一致性 + Android 构建
+#
+# 与 release.yml 的分工：CI 管"每次提交都能编译"，release.yml 管"tag 产出 APK"。
+# mobile 无 Go / npm 前端，故只保留 repo（版本一致性）与 build（Gradle）两组 job。
+# 依赖来自腾讯云 Maven 镜像（见 settings.gradle.kts），wrapper 也走腾讯云镜像。
+# lint 在 androidApp/build.gradle.kts 里已关闭（AGP 7.4.2 的旧 UAST 解析不了 Kotlin 2.x），
+# 因此 CI 不跑 lint，只做真实编译验证。
+# ============================================================================
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同分支快速连推时取消过期的旧运行，省配额
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo:
+    name: 版本一致性
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: check-version（Version.kt / Gradle 插件 / wrapper / CHANGELOG / 应用版本）
+        run: sh scripts/check-version.sh
+
+  build:
+    name: Android（Kotlin Multiplatform / Kuikly）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 compileSdk 34 与构建工具（复用 runner 预装 Android SDK）
+        run: |
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/cmdline-tools/16.0/bin"; do
+              [ -d "$d" ] && export PATH="$d:$PATH"
+            done
+          fi
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Gradle 缓存与包装器校验
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 跨端契约金样本指纹校验
+        run: (cd test/fixtures/contracts && sha256sum -c ws_frames.sha256)
+
+      - name: 共享模块单测（含契约帧 / E2EE 加解密 / 2FA 解析）
+        run: ./gradlew :shared:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: 编译 Debug APK（同时编译 shared 与 Kuikly KSP 页面注册）
+        run: ./gradlew :androidApp:assembleDebug --no-daemon --stacktrace

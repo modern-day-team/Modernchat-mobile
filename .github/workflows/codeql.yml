@@ -1,0 +1,46 @@
+# CodeQL：分析 GitHub Actions 工作流。
+# 说明：Kuikly/KMP + Kotlin 2.0 + AGP 7.4 工程在 CodeQL 2.27 的 build-mode none/autobuild 下会报
+# 「CodeQL could not process any code written in Java/Kotlin（no source code seen during build）」。
+# 为避免门禁误拦，本工作流只保留 actions 语言（Java/Kotlin 由仓库默认 CodeQL setup 或后续专用构建接入）。
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  security-events: write
+  contents: read
+  actions: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

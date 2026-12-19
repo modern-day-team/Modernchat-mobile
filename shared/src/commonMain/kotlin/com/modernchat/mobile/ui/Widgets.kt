@@ -61,9 +61,10 @@ fun ViewContainer<*, *>.mcPrimaryButton(text: String, enabled: Boolean = true, o
     }
 }
 
-/** 顶部导航条；showBack 为 true 时左侧显示返回箭头；支持两个右侧操作按钮 */
+/** 顶部导航条；showBack 为 true 时左侧显示返回箭头；支持副标题与两个右侧操作按钮 */
 fun ViewContainer<*, *>.mcTopBar(
     title: String,
+    subtitle: (() -> String)? = null,
     showBack: Boolean = false,
     onBack: () -> Unit = {},
     rightText: String = "",
@@ -96,13 +97,31 @@ fun ViewContainer<*, *>.mcTopBar(
                 }
             }
         }
-        Text {
+        View {
             attr {
-                text(title)
-                fontSize(17f)
-                fontWeightMedium()
-                color(McColor.text)
                 flex(1f)
+                flexDirectionRow()
+                alignItemsCenter()
+            }
+            Text {
+                attr {
+                    text(title)
+                    fontSize(17f)
+                    fontWeightMedium()
+                    color(McColor.text)
+                }
+            }
+            if (subtitle != null) {
+                Text {
+                    attr {
+                        val status = subtitle()
+                        text(status)
+                        fontSize(12f)
+                        color(if (status == "在线") McColor.online else McColor.textHint)
+                        marginLeft(8f)
+                        visibility(status.isNotEmpty())
+                    }
+                }
             }
         }
         if (onRight2 != null) {

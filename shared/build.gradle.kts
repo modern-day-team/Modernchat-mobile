@@ -61,6 +61,12 @@ kotlin {
                 implementation("io.ktor:ktor-client-okhttp:${Version.KTOR_VERSION}")
             }
         }
+        val jsMain by getting {
+            dependencies {
+                // H5 桌面端：Ktor WebSocket / HTTP 引擎
+                implementation("io.ktor:ktor-client-js:${Version.KTOR_VERSION}")
+            }
+        }
     }
 }
 

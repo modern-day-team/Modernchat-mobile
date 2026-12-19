@@ -22,3 +22,8 @@ buildscript {
         classpath("com.android.tools:r8:8.6.17")
     }
 }
+
+// H5/JS 构建使用本机 Node（系统中已安装），避免从 nodejs.org 下载
+rootProject.plugins.withType<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootPlugin> {
+    rootProject.the<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootExtension>().download = false
+}

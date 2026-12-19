@@ -1,5 +1,6 @@
 package com.modernchat.mobile.platform
 
+import com.modernchat.mobile.config.AppConfig
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -24,3 +25,7 @@ actual fun formatTimestamp(iso: String?): String {
         }
     }.getOrElse { "" }
 }
+
+actual fun defaultBaseUrl(): String = AppConfig.DEFAULT_BASE_URL
+
+actual fun cameraScanSupported(): Boolean = true

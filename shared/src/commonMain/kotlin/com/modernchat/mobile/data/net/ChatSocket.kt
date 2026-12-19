@@ -103,6 +103,11 @@ class ChatSocket(
             } catch (e: Throwable) {
                 McLog.e(TAG, "ws error: ${e::class.simpleName} ${e.message}")
                 onConnectionChanged(false)
+                val message = e.message.orEmpty()
+                if (message.contains("401") || message.contains("Unauthorized", ignoreCase = true)) {
+                    terminal = true
+                    onTerminal("登录已失效，请重新登录")
+                }
             }
 
             if (closedByUser || terminal) break
@@ -125,6 +130,14 @@ class ChatSocket(
             onTerminal(reason)
             return
         }
+        if (type == "error") {
+            val reason = obj["reason"]?.jsonPrimitive?.content ?: ""
+            if (isAuthErrorReason(reason)) {
+                terminal = true
+                onTerminal(reason.ifBlank { "登录已失效，请重新登录" })
+                return
+            }
+        }
         onFrame(obj)
     }
 
@@ -143,6 +156,17 @@ class ChatSocket(
             base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
             else -> base
         }
-        return "$wsBase/ws?token=$token&platform=mobile&clientType=kuikly-android"
+        return "$wsBase/ws?token=$token&platform=${AppConfig.CLIENT_PLATFORM}&clientType=${AppConfig.CLIENT_TYPE}"
     }
+}
+
+/**
+ * 鉴权类 error 帧（连接复核失败/账号封禁/登录失效）必须停止重连并清登录态；
+ * 普通业务错误（如未知帧类型、参数不合法）仍交给页面提示，不终止连接。
+ */
+internal fun isAuthErrorReason(reason: String): Boolean {
+    val text = reason.trim()
+    if (text.isEmpty()) return false
+    val keywords = listOf("登录", "过期", "未登录", "鉴权", "账号已被封禁", "unauthor", "token")
+    return keywords.any { text.contains(it, ignoreCase = true) }
 }
