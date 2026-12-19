@@ -171,15 +171,15 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 本仓库与核心项目 `Modernchat-new` 采用同一套门禁：`CI`（版本一致性 + 契约指纹 + Android 构建）、`AI PR Review`（Gatekeeper 0.9.2 / sensenova-6.9-flash，仅 critical 阻断）、`Merge Authorization`（仅同仓库项目成员 PR）与审查通过后的 `Auto Merge`（Squash）。`main` 受保护，改动走短生命周期分支 + PR；AI 只做到推分支 + 开 PR + 贴自检结果，不手动 approve / merge。
 
-当前阻塞项是**仓库配置缺失，不是代码问题**。管理员需在 **Settings → Secrets and variables → Actions** 配置（值与核心仓库一致，密钥不进仓库文件）：
+当前阻塞项是**仓库 secret 缺失，不是代码问题**。管理员需在 **Settings → Secrets and variables → Actions** 配置（值与核心仓库一致，密钥不进仓库文件）：
 
-| 类型 | 名称 | 用途 |
+| 类型 | 名称 | 状态 / 用途 |
 |---|---|---|
-| Variable | `DEVELOPERS` | 逗号分隔的项目成员 GitHub 用户名；缺失时 `Merge Authorization` 直接失败 |
-| Secret | `GATEKEEPER_ACCESS_KEY` | Gatekeeper CLI 访问 Key，缺失时 `Gatekeeper` 直接失败（fail-closed） |
-| Secret | `SENSENOVA_API_KEY` | SenseNova 模型 Key，用于 PR 差异审查 |
+| Variable | `DEVELOPERS` | ✅ 已配置：`Sun-Si-Cheng,Philia093-Cyrene`（逗号分隔的项目成员 GitHub 用户名） |
+| Secret | `GATEKEEPER_ACCESS_KEY` | ❌ 待配置：Gatekeeper CLI 访问 Key，缺失时 `Gatekeeper` 直接失败（fail-closed） |
+| Secret | `SENSENOVA_API_KEY` | ❌ 待配置：SenseNova 模型 Key，用于 PR 差异审查 |
 
-参考核心仓库当前值：`DEVELOPERS=Sun-Si-Cheng,Philia093-Cyrene`。审查规则在 `docs/collaboration/代码审查技能.md`，门禁策略在 `.gatekeeper.yml`。PR #4 的 `版本一致性`、`Android`、`CodeQL`、`Analyze (actions)` 已全绿，只有上述两项门禁因缺配置失败；补齐后重跑失败 job 即可进入自动审查/自动合并流程。
+审查规则在 `docs/collaboration/代码审查技能.md`，门禁策略在 `.gatekeeper.yml`。PR #4 的 `版本一致性`、`Android`、`CodeQL`、`Analyze (actions)` 与 `Merge Authorization` 已全绿，只有 `Gatekeeper` 因缺上述 secret 失败；补齐后重跑失败 job 即可进入自动审查/自动合并流程。secret 值不能通过 GitHub API 读取，需由管理员从核心仓库的对应 secret 复制。
 
 ## 环境要求
 
