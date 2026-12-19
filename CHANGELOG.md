@@ -5,6 +5,7 @@
 ## [未发布]
 
 ### 新增
+- 三端同步：E2EE 解密对齐核心 #181–#184 口径——`ChatRuntime.decryptForDisplay` 先由页面显示「正在解密…」，再对取钥+解密做短退避重试（`e2eeDecryptBackoffMs=[100,250,450,650]`，即最多 5 次），全部失败才落「无法解密」占位；审查工作流升级到 Gatekeeper 0.9.2 / sensenova-6.9-flash，README 记录管理员需配置的 `DEVELOPERS` 与 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY`。
 - 登录期两步验证（2FA）：密码登录返回 `{twofa:true,ticket,method}` 时进入第二因子表单（TOTP/邮箱验证码/恢复码），支持邮箱发码冷却、在途保护与票据失效回退。
 - 端到端加密（E2EE）：接入主仓库默认开启 + 服务端托管会话密钥（`GET /api/e2ee/conversations/:id/key`）；Android 用 `javax.crypto`、H5 用 WebCrypto 以 AES-256-GCM 加解密 `enc1.` 信封；密文异步解密并占位、加密失败不降级明文、加密媒体上报 `protected-urls`、`e2ee_state` 同步；SQLite 缓存只落密文原文。
 - 扫码确认端（桌面登录）：「我的 → 扫码确认电脑端登录」调用 `POST /api/auth/qr/confirm`（不轮询 `qr/status`）；Android 支持原生相机扫描（CameraX 1.3.4 + MLKit 17.3.0 `ScanActivity`，CAMERA 权限按需申请），H5/不支持扫描时仍可粘贴二维码链接或票据。

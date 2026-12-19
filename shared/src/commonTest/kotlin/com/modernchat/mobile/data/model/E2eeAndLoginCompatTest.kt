@@ -3,6 +3,7 @@ package com.modernchat.mobile.data.model
 import com.modernchat.mobile.data.crypto.E2eeCodec
 import com.modernchat.mobile.data.net.isAuthErrorReason
 import com.modernchat.mobile.pages.parseQrTokenInput
+import com.modernchat.mobile.runtime.ChatRuntime
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -107,6 +108,11 @@ class E2eeAndLoginCompatTest {
         assertEquals("https://other/path", parseQrTokenInput("https://other/path"))
         assertEquals("", parseQrTokenInput("   "))
         assertEquals("", parseQrTokenInput("https://chat.example.com/app/qr/"))
+    }
+
+    @Test
+    fun e2eeDecryptBackoffMatchesCore() {
+        assertEquals(listOf(100L, 250L, 450L, 650L), ChatRuntime.e2eeDecryptBackoffMs)
     }
 
     @Test

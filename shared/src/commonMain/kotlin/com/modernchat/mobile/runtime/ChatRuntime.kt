@@ -25,6 +25,7 @@ import com.modernchat.mobile.data.net.ChatSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +46,9 @@ data class DecryptedContent(
  * 全局会话运行时：持有登录态、网络与 WebSocket 连接，页面只做渲染与状态订阅。
  */
 object ChatRuntime {
+
+    /** 瞬时解密失败的退避序列（与主仓库 DECRYPT_RETRY_DELAYS 及桌面端一致）。 */
+    val e2eeDecryptBackoffMs: List<Long> = listOf(100L, 250L, 450L, 650L)
 
     var baseUrl: String = AppConfig.DEFAULT_BASE_URL
     var token: String = ""
@@ -244,24 +248,39 @@ object ChatRuntime {
         return content
     }
 
-    /** 解密单条密文；非密文原样返回；密钥缺失或认证失败返回 null。 */
+    /**
+     * 瞬时解密失败重试（与主仓库 web/src/stores/e2ee.ts #181-#184 同口径）。
+     * 密钥拉取 / 账号解锁可能比消息到达晚几毫秒，首次失败不代表真失败：
+     * 最多 5 次尝试，间隔 100/250/450/650ms（与主仓库当前 DECRYPT_RETRY_DELAYS 一致）；
+     * 全部失败才返回 null，由页面显示「无法解密的加密消息」占位
+     * （绝不把密文当明文/媒体地址）。
+     */
     suspend fun decryptForDisplay(convId: Long, content: String, purpose: String = "msg"): DecryptedContent? {
         if (!E2eeCodec.isEncrypted(content)) return DecryptedContent(content)
-        if (!ensureE2eeKey(convId)) return null
-        val key = e2eeMutex.withLock { e2eeKeys[convId] } ?: return null
-        val plain = runCatching { E2eeCrypto.decrypt(content, key, convId, purpose) }.getOrNull() ?: return null
-        val env = E2eeCodec.decodeAgentEnvelope(plain)
-        return if (env != null) {
-            DecryptedContent(
-                text = env.text,
-                isAgent = true,
-                agentId = env.agent.id,
-                agentName = env.agent.name,
-                agentColor = env.agent.color,
-            )
-        } else {
-            DecryptedContent(plain)
+        val backoff = e2eeDecryptBackoffMs
+        for (attempt in 0..backoff.size) {
+            val plain = runCatching {
+                if (!ensureE2eeKey(convId)) return@runCatching null
+                val key = e2eeMutex.withLock { e2eeKeys[convId] } ?: return@runCatching null
+                E2eeCrypto.decrypt(content, key, convId, purpose)
+            }.getOrNull()
+            if (plain != null) {
+                val env = E2eeCodec.decodeAgentEnvelope(plain)
+                return if (env != null) {
+                    DecryptedContent(
+                        text = env.text,
+                        isAgent = true,
+                        agentId = env.agent.id,
+                        agentName = env.agent.name,
+                        agentColor = env.agent.color,
+                    )
+                } else {
+                    DecryptedContent(plain)
+                }
+            }
+            if (attempt < backoff.size) delay(backoff[attempt])
         }
+        return null
     }
 
     /** 解密一页消息（历史/缓存）；失败标记占位，绝不把 enc1. 当明文或媒体地址。 */
